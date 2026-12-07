@@ -6,7 +6,7 @@ import {
   useReducedMotion,
   type Transition,
 } from "motion/react";
-import { ChevronDown } from "lucide-react";
+import { ArrowUpRight, ChevronDown } from "lucide-react";
 import {
   useCallback,
   useId,
@@ -21,6 +21,8 @@ import { cn } from "@/lib/utils";
 export type BouncyAccordionItem = {
   id: string;
   title: ReactNode;
+  href?: string;
+  hrefLabel?: string;
   subtitle?: ReactNode;
   period?: ReactNode;
   description?: ReactNode;
@@ -172,31 +174,26 @@ function BouncyAccordionRow({
         transition={reduce ? { duration: 0 } : layoutTransition}
         style={{ originY: 0 }}
         className={cn(
-          "overflow-hidden bg-neutral-100/90 dark:bg-[#18181b] text-neutral-900 dark:text-neutral-100 border border-neutral-200/70 dark:border-neutral-800/80 transition-colors",
+          "overflow-hidden bg-neutral-100/90 dark-surface-1 text-neutral-900 dark:text-neutral-100 border border-neutral-200/70 dark:border-neutral-800/80 transition-colors",
           item.disabled && "opacity-50",
           classNames?.item
         )}
       >
-        <motion.button
-          id={triggerId}
-          type="button"
-          disabled={item.disabled}
-          aria-expanded={open}
-          aria-controls={contentId}
-          onClick={onToggle}
+        <motion.div
           layout={reduce ? false : "position"}
           layoutDependency={layoutDependency}
           transition={{ layout: layoutTransition }}
           style={{ originY: 0 }}
           className={cn(
-            "flex min-h-[58px] w-full items-center justify-between gap-3 px-5 py-4 text-left outline-none transition-colors cursor-pointer select-none",
-            "hover:bg-neutral-200/50 dark:hover:bg-neutral-800/50",
+            "relative flex min-h-[58px] w-full items-center justify-between gap-3 px-5 py-4 text-left transition-colors select-none",
+            !item.disabled && "hover:bg-neutral-200/50 dark:hover:bg-neutral-800/50",
             classNames?.trigger
           )}
         >
           <div className="flex items-center gap-3.5 min-w-0 flex-1">
             {item.icon ? (
               <span
+                aria-hidden="true"
                 className={cn(
                   "grid size-6 shrink-0 place-items-center",
                   classNames?.icon
@@ -207,22 +204,50 @@ function BouncyAccordionRow({
             ) : null}
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center justify-between gap-2 mr-2">
-                <span
-                  className={cn(
-                    "text-[15px] sm:text-base font-semibold text-neutral-900 dark:text-neutral-100 tracking-tight",
-                    classNames?.title
-                  )}
-                >
-                  {item.title}
-                </span>
+                <div className="flex items-center gap-1 min-w-0">
+                  <h3
+                    className={cn(
+                      "text-base font-semibold text-neutral-900 dark:text-neutral-100 tracking-tight",
+                      classNames?.title
+                    )}
+                  >
+                    <button
+                      id={triggerId}
+                      type="button"
+                      disabled={item.disabled}
+                      aria-expanded={open}
+                      aria-controls={contentId}
+                      onClick={onToggle}
+                      className={cn(
+                        "text-left outline-none cursor-pointer after:content-[''] after:absolute after:inset-0",
+                        "focus-visible:after:outline-2 focus-visible:after:outline-offset-[-2px] focus-visible:after:outline-blue-600 dark:focus-visible:after:outline-blue-400",
+                        item.disabled && "cursor-not-allowed"
+                      )}
+                    >
+                      {item.title}
+                    </button>
+                  </h3>
+                  {item.href ? (
+                    <a
+                      href={item.href}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      aria-label={`访问 ${item.hrefLabel ?? ""} 官网`}
+                      title={`访问 ${item.hrefLabel ?? ""} 官网`}
+                      className="relative z-10 inline-flex items-center justify-center size-6 rounded-md text-neutral-500 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-neutral-100 hover:bg-neutral-200/70 dark:hover:bg-neutral-700/70 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 dark:focus-visible:outline-blue-400"
+                    >
+                      <ArrowUpRight className="size-3.5" aria-hidden="true" />
+                    </a>
+                  ) : null}
+                </div>
                 {item.period ? (
-                  <span className="text-xs font-mono text-neutral-400 dark:text-neutral-500 shrink-0">
+                  <span className="text-xs font-mono tabular-nums text-neutral-600 dark:text-neutral-400 shrink-0">
                     {item.period}
                   </span>
                 ) : null}
               </div>
               {item.subtitle ? (
-                <p className="text-xs sm:text-[13px] text-neutral-500 dark:text-neutral-400 mt-0.5">
+                <p className="text-[0.8125rem] text-neutral-600 dark:text-neutral-400 mt-0.5">
                   {item.subtitle}
                 </p>
               ) : null}
@@ -230,17 +255,17 @@ function BouncyAccordionRow({
           </div>
 
           <motion.span
-            aria-hidden
+            aria-hidden="true"
             animate={{ rotate: open ? 180 : 0 }}
             transition={reduce ? { duration: 0 } : CHEVRON_TRANSITION}
             className={cn(
-              "grid size-6 shrink-0 place-items-center text-neutral-400 shrink-0",
+              "grid size-6 shrink-0 place-items-center text-neutral-500 dark:text-neutral-400",
               classNames?.chevron
             )}
           >
             <ChevronDown className="size-4" />
           </motion.span>
-        </motion.button>
+        </motion.div>
 
         <section
           id={contentId}

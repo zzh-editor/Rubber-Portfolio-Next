@@ -339,7 +339,11 @@ export const DEFAULT_SIX_PHOTOS: FilmPhotoCard[] = photoProjects.slice(0, 6).map
  * 每次进入页面随机挑选 6 个项目各 1 张代表作，构成 6 张轮播卡片
  */
 export function getRandomSixPhotos(): FilmPhotoCard[] {
-  const shuffledProjects = [...photoProjects].sort(() => 0.5 - Math.random());
+  const shuffledProjects = photoProjects.slice();
+  for (let i = shuffledProjects.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [shuffledProjects[i], shuffledProjects[j]] = [shuffledProjects[j], shuffledProjects[i]];
+  }
   const selected = shuffledProjects.slice(0, 6);
 
   return selected.map((proj) => {

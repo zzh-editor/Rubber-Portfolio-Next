@@ -32,8 +32,11 @@ export function ThemeToggle({ className }: { className?: string }) {
 
   const handleToggle = (e: React.MouseEvent<HTMLButtonElement>) => {
     const nextTheme = isDark ? "light" : "dark";
+    const prefersReducedMotion =
+      typeof window !== "undefined" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-    if (!document.startViewTransition) {
+    if (!document.startViewTransition || prefersReducedMotion) {
       setTheme(nextTheme);
       return;
     }
@@ -68,8 +71,9 @@ export function ThemeToggle({ className }: { className?: string }) {
           "relative flex items-center justify-center size-9 sm:size-10 rounded-full",
           "border transition-all duration-300 cursor-pointer shadow-xs",
           "hover:scale-105 active:scale-95",
+          "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 dark:focus-visible:outline-blue-400",
           isDark
-            ? "bg-neutral-900/90 text-neutral-200 border-white/15 hover:border-white/30 hover:bg-neutral-800"
+            ? "dark-surface-2 text-neutral-200 border-white/15 hover:border-white/30"
             : "bg-white/90 text-neutral-800 border-black/10 hover:border-black/20 hover:bg-white"
         )}
       >

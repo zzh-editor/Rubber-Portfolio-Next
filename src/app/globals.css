@@ -2,47 +2,89 @@
 
 @custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *, .dark, .dark *));
 
+@theme inline {
+  --font-sans: "Noto Sans SC Variable", -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", system-ui, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
 :root {
-  --font-sans: var(--font-geist-sans), "Noto Sans SC", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
-  --font-mono: var(--font-geist-mono), monospace;
-  --font-zh: "Noto Sans SC", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  color-scheme: light;
 
   /* Light Theme */
   --bg-page: #FFFFFF;
   --bg-card: #FFFFFF;
   --text-primary: #121212;
   --text-secondary: #525252;
-  --text-muted: #737373;
+  --text-muted: #525252;
   --border-subtle: rgba(0, 0, 0, 0.08);
 }
 
 .dark,
 [data-theme="dark"] {
+  color-scheme: dark;
+
   /* Dark Theme */
   --bg-page: #0C0C0C;
   --bg-card: #141414;
   --text-primary: #F5F5F5;
   --text-secondary: #A3A3A3;
-  --text-muted: #737373;
+  --text-muted: #A3A3A3;
   --border-subtle: rgba(255, 255, 255, 0.1);
+}
+
+/* 暗色模式表面亮度层级提升（使用 oklab 避免低色度偏红，辅以顶部 1px 高光边） */
+:where(.dark, [data-theme="dark"]) .dark-surface-1 {
+  --surface-level: 1;
+  background-color: #141414;
+  background-color: color-mix(in oklab, var(--bg-page), white calc(var(--surface-level) * 3%));
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.06);
+}
+
+:where(.dark, [data-theme="dark"]) .dark-surface-2 {
+  --surface-level: 2;
+  background-color: #1c1c1c;
+  background-color: color-mix(in oklab, var(--bg-page), white calc(var(--surface-level) * 3%));
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.07);
+}
+
+:where(.dark, [data-theme="dark"]) .dark-surface-3 {
+  --surface-level: 3;
+  background-color: #242424;
+  background-color: color-mix(in oklab, var(--bg-page), white calc(var(--surface-level) * 3%));
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.08), 0 20px 50px rgba(0, 0, 0, 0.45);
 }
 
 html {
   background-color: var(--bg-page);
   color: var(--text-primary);
   min-height: 100dvh;
-  scroll-behavior: smooth;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
 
+@media (prefers-reduced-motion: no-preference) {
+  html {
+    scroll-behavior: smooth;
+  }
+}
+
 body {
   background-color: var(--bg-page);
   color: var(--text-primary);
-  font-family: var(--font-zh), var(--font-sans), system-ui, -apple-system, sans-serif;
+  font-family: var(--font-sans);
   min-height: 100dvh;
-  overflow-x: hidden;
+  overflow-x: clip;
+}
+
+/* Native Modal Dialog: prevent scroll chaining to page behind modal */
+dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
 }
 
 /* beUI View Transition CSS for Circle-Blur Theme Switch */
@@ -91,9 +133,11 @@ html[data-beui-vt="circle-blur"]::view-transition-new(root) {
   }
 }
 
-.animate-film-strip-marquee {
-  animation: film-strip-marquee 40s linear infinite;
-  will-change: transform;
+@media (prefers-reduced-motion: no-preference) {
+  .animate-film-strip-marquee {
+    animation: film-strip-marquee 40s linear infinite;
+    will-change: transform;
+  }
 }
 
 /* 鼠标悬停任意胶片卡片或轨道时立即停止滚动 */
@@ -102,10 +146,73 @@ html[data-beui-vt="circle-blur"]::view-transition-new(root) {
   animation-play-state: paused !important;
 }
 
+/* 横向滚动渐隐边缘提示（Scroll-Driven Animations + IntersectionObserver 降级） */
+@property --fade-start {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --fade-end {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+.scroll-fade-x {
+  --fade-size: 2.5rem;
+  scroll-padding-inline: var(--fade-size);
+  -webkit-mask-image: linear-gradient(
+    to right,
+    transparent 0,
+    black var(--fade-start),
+    black calc(100% - var(--fade-end)),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to right,
+    transparent 0,
+    black var(--fade-start),
+    black calc(100% - var(--fade-end)),
+    transparent 100%
+  );
+}
+
+@supports (animation-timeline: scroll()) {
+  .scroll-fade-x {
+    animation: reveal-fade-start linear both, hide-fade-end linear both;
+    animation-timeline: scroll(self inline);
+    animation-range: 0 var(--fade-size), calc(100% - var(--fade-size)) 100%;
+  }
+}
+
+@supports not (animation-timeline: scroll()) {
+  .scroll-fade-x {
+    transition: --fade-start 0.2s ease, --fade-end 0.2s ease;
+  }
+  .scroll-fade-x.more-start {
+    --fade-start: var(--fade-size);
+  }
+  .scroll-fade-x.more-end {
+    --fade-end: var(--fade-size);
+  }
+}
+
+@keyframes reveal-fade-start {
+  to {
+    --fade-start: var(--fade-size);
+  }
+}
+
+@keyframes hide-fade-end {
+  from {
+    --fade-end: var(--fade-size);
+  }
+}
+
 /* Monospace numeric styling */
 .font-mono-numbers {
   font-variant-numeric: tabular-nums;
-  letter-spacing: -0.02em;
 }
 
 ::selection {

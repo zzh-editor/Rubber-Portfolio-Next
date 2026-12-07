@@ -9,11 +9,11 @@ import React, {
   useMemo,
   useTransition,
   useSyncExternalStore,
+  useId,
 } from "react";
 import Image from "next/image";
-import Link from "next/link";
-import { motion, AnimatePresence, type Transition } from "motion/react";
-import { Play, X, ChevronLeft, ChevronRight } from "lucide-react";
+import { motion, useReducedMotion, AnimatePresence, type Transition } from "motion/react";
+import { Play, X, ChevronLeft, ChevronRight, ExternalLink } from "lucide-react";
 import { cn, getThumbSrc } from "@/lib/utils";
 import { type ProjectItem } from "@/data/portfolio-data";
 import {
@@ -59,15 +59,61 @@ const PILL_SPRING: Transition = {
 // 分批无限加载步长
 const BATCH_SIZE = 36;
 
+const MAIN_CATEGORIES = [
+  { id: "all" as const, label: "全部" },
+  { id: "tws" as const, label: "TodayWellSpent" },
+  { id: "personal" as const, label: "个人摄影" },
+];
+
+function getVideoEmbedUrl(item: ProjectItem): string | null {
+  if (item.platform === "bilibili") {
+    const match = item.videoUrl.match(/BV[a-zA-Z0-9]+/);
+    if (!match) return null;
+    return `https://player.bilibili.com/player.html?bvid=${match[0]}&page=1&high_quality=1&danmaku=0&as_wide=1&autoplay=1`;
+  }
+  const match = item.videoUrl.match(/vimeo\.com\/(\d+)/);
+  if (!match) return null;
+  return `https://player.vimeo.com/video/${match[1]}?autoplay=1&dnt=1&title=0&byline=0&portrait=0`;
+}
+
+function isOutsideDialog(
+  e: React.PointerEvent<HTMLDialogElement>,
+  dialog: HTMLDialogElement
+): boolean {
+  const r = dialog.getBoundingClientRect();
+  return (
+    e.clientX < r.left ||
+    e.clientX > r.right ||
+    e.clientY < r.top ||
+    e.clientY > r.bottom
+  );
+}
+
 export function DualFilmAccordion({
   videoItems,
   className,
 }: DualFilmAccordionProps) {
+  const galleryTitleId = useId();
+  const lightboxTitleId = useId();
+  const videoTitleId = useId();
+  const galleryDialogRef = useRef<HTMLDialogElement>(null);
+  const lightboxDialogRef = useRef<HTMLDialogElement>(null);
+  const videoDialogRef = useRef<HTMLDialogElement>(null);
+  const videoPressedOutsideRef = useRef(false);
+  const shouldReduceMotion = useReducedMotion();
+  const mainTabRefs = useRef<Record<"all" | "tws" | "personal", HTMLButtonElement | null>>({
+    all: null,
+    tws: null,
+    personal: null,
+  });
   // 当前展开的胶卷："video" 或 "photo"
   const [activeStrip, setActiveStrip] = useState<"video" | "photo">("video");
 
   // 胶卷随机 6 张代表作（通过 useSyncExternalStore 杜绝水合不一致）
   const randomPhotos = useRandomSixPhotos();
+
+  // 当前在项目弹窗播放的视频
+  const [activeVideo, setActiveVideo] = useState<ProjectItem | null>(null);
 
   // 多级画廊状态
   const [isGalleryOpen, setIsGalleryOpen] = useState(false);
@@ -108,17 +154,18 @@ export function DualFilmAccordion({
   const lastActivePhotoIndexRef = useRef<number | null>(null);
   const prevActiveIndexRef = useRef<number | null>(null);
 
-  // 全屏相册开启状态全局事件通知（用于让页面停止背景视频解码与 Three.js 动画循环，节省 GPU/CPU）
+  // 全屏相册或视频弹窗开启时全局事件通知（暂停背景首屏视频解码与 Three.js 动画循环，节省 GPU/CPU）
   useEffect(() => {
+    const isModalOpen = isGalleryOpen || activeVideo !== null;
     window.dispatchEvent(
       new CustomEvent("gallery-visibility-change", {
-        detail: { isOpen: isGalleryOpen },
+        detail: { isOpen: isModalOpen },
       })
     );
     if (typeof document !== "undefined") {
-      document.body.dataset.galleryOpen = isGalleryOpen ? "true" : "false";
+      document.body.dataset.galleryOpen = isModalOpen ? "true" : "false";
     }
-  }, [isGalleryOpen]);
+  }, [isGalleryOpen, activeVideo]);
 
   // 监听画廊打开状态以启动/清除 5 秒提示计时器（5秒内无操作则提示返回按钮）
   useEffect(() => {
@@ -413,22 +460,63 @@ export function DualFilmAccordion({
     }
   };
 
-  // 键盘事件与一层一层后退机制（ESC 层级后退）
+  // 同步原生 <dialog> 模态开关状态（Level 2 画廊网格 & Level 3 大图灯箱）
+  useEffect(() => {
+    const dialog = galleryDialogRef.current;
+    if (!dialog) return;
+    if (isGalleryOpen) {
+      if (!dialog.open) {
+        dialog.showModal();
+      }
+    } else if (dialog.open) {
+      dialog.close();
+    }
+  }, [isGalleryOpen]);
+
+  useEffect(() => {
+    const lightbox = lightboxDialogRef.current;
+    if (!lightbox) return;
+    if (isGalleryOpen && activePhotoIndex !== null) {
+      if (!lightbox.open) {
+        lightbox.showModal();
+      }
+    } else if (lightbox.open) {
+      lightbox.close();
+    }
+  }, [isGalleryOpen, activePhotoIndex]);
+
+  useEffect(() => {
+    const videoDialog = videoDialogRef.current;
+    if (!videoDialog) return;
+    if (activeVideo) {
+      if (!videoDialog.open) {
+        videoDialog.showModal();
+      }
+    } else if (videoDialog.open) {
+      videoDialog.close();
+    }
+  }, [activeVideo]);
+
+  // 仅在 Lightbox 模式下预加载相邻上一张与下一张的高清大图，避免一次性并发请求
+  useEffect(() => {
+    if (!isGalleryOpen || activePhotoIndex === null) return;
+    const neighbors = [activePhotoIndex - 1, activePhotoIndex + 1];
+    for (const i of neighbors) {
+      const target = displayPhotos[i];
+      if (target) {
+        const img = new window.Image();
+        img.src = target.src;
+      }
+    }
+  }, [isGalleryOpen, activePhotoIndex, displayPhotos]);
+
+  // 大图模式下键盘左右箭头切图（Esc 由各自原生 <dialog> 逐级处理）
   const handleKeyDown = useCallback(
     (e: KeyboardEvent) => {
       if (!isGalleryOpen) return;
       handleUserActivity();
 
-      if (e.key === "Escape") {
-        if (activePhotoIndex !== null) {
-          // Level 3 -> Level 2：从大图退出到当前相册网格
-          setActivePhotoIndex(null);
-        } else {
-          // Level 2 -> Level 1：从相册网格退出回到主页
-          setIsGalleryOpen(false);
-        }
-      } else if (activePhotoIndex !== null) {
-        // 大图模式下键盘左右箭头切图
+      if (activePhotoIndex !== null) {
         if (e.key === "ArrowLeft") {
           handlePrevPhoto();
         } else if (e.key === "ArrowRight") {
@@ -440,20 +528,53 @@ export function DualFilmAccordion({
   );
 
   useEffect(() => {
-    if (isGalleryOpen) {
-      window.addEventListener("keydown", handleKeyDown);
-      document.body.style.overflow = "hidden";
-    } else {
-      document.body.style.overflow = "";
-    }
+    if (!isGalleryOpen) return;
+    window.addEventListener("keydown", handleKeyDown);
     return () => {
       window.removeEventListener("keydown", handleKeyDown);
-      document.body.style.overflow = "";
     };
   }, [isGalleryOpen, handleKeyDown]);
 
+  const handleLightboxClose = useCallback(() => {
+    setShowReturnHint(false);
+    setActivePhotoIndex(null);
+  }, []);
+
+  const handleDialogClose = useCallback(() => {
+    setActivePhotoIndex(null);
+    setShowReturnHint(false);
+    setIsGalleryOpen(false);
+  }, []);
+
+  const handleMainTabKeyDown = useCallback(
+    (e: React.KeyboardEvent<HTMLButtonElement>, idx: number) => {
+      let nextIndex: number | null = null;
+      if (e.key === "ArrowRight") {
+        nextIndex = (idx + 1) % MAIN_CATEGORIES.length;
+      } else if (e.key === "ArrowLeft") {
+        nextIndex = (idx - 1 + MAIN_CATEGORIES.length) % MAIN_CATEGORIES.length;
+      } else if (e.key === "Home") {
+        nextIndex = 0;
+      } else if (e.key === "End") {
+        nextIndex = MAIN_CATEGORIES.length - 1;
+      }
+      if (nextIndex !== null) {
+        e.preventDefault();
+        const nextCat = MAIN_CATEGORIES[nextIndex].id;
+        handleSelectMainCategory(nextCat);
+        mainTabRefs.current[nextCat]?.focus();
+      }
+    },
+    [handleSelectMainCategory]
+  );
+
   // 当前大图对象（高清原图）
   const currentPhoto = activePhotoIndex !== null ? displayPhotos[activePhotoIndex] : null;
+  const activeVideoEmbedUrl = activeVideo ? getVideoEmbedUrl(activeVideo) : null;
+  const otherVideos = useMemo(
+    () => (activeVideo ? videoItems.filter((item) => item.id !== activeVideo.id) : []),
+    [videoItems, activeVideo]
+  );
 
   return (
     <>
@@ -470,16 +591,16 @@ export function DualFilmAccordion({
       >
         {/* ==================== 1. 左侧：视频胶卷 ==================== */}
         <div
-          onClick={activeStrip !== "video" ? () => handleSwitchStrip("video") : undefined}
           className={cn(
             "h-full rounded-2xl select-none relative overflow-hidden transition-all duration-500 ease-[cubic-bezier(0.16,1,0.3,1)]",
             activeStrip === "video"
               ? "flex-1 min-w-[240px] bg-neutral-900 border border-neutral-800 shadow-md group cursor-default"
-              : "w-14 sm:w-16 shrink-0 bg-gradient-to-b from-neutral-800 via-neutral-900 to-neutral-950 border border-neutral-700/80 cursor-pointer hover:border-neutral-500"
+              : "w-14 sm:w-16 shrink-0 bg-gradient-to-b from-neutral-800 via-neutral-900 to-neutral-950 border border-neutral-700/80 hover:border-neutral-500"
           )}
         >
           {/* 展开状态的 35mm 视频胶片带：完全展开后再渐显 (delay-[350ms])，避免半路展开卡片重叠闪烁 */}
           <div
+            inert={activeStrip !== "video"}
             className={cn(
               "h-full w-[1400px] absolute left-0 top-0 flex flex-col justify-between py-3 pointer-events-auto",
               activeStrip === "video"
@@ -488,7 +609,7 @@ export function DualFilmAccordion({
             )}
           >
             {/* 顶部齿孔条 */}
-            <div className="flex items-center px-4 pb-2 overflow-hidden gap-3 border-b border-neutral-800/80 shrink-0">
+            <div className="flex items-center px-4 pb-2 overflow-hidden gap-3 border-b border-neutral-800/80 shrink-0" aria-hidden="true">
               {Array.from({ length: 48 }).map((_, i) => (
                 <div
                   key={`video-top-sprocket-${i}`}
@@ -497,21 +618,21 @@ export function DualFilmAccordion({
               ))}
             </div>
 
-            {/* 视频卡片无限循环滚动轨道（当全屏画廊开启时暂停 CSS 动画，节约 GPU 开销） */}
+            {/* 视频卡片无限循环滚动轨道（当全屏画廊或视频弹窗开启时暂停 CSS 动画） */}
             <div className="relative w-full py-1 overflow-hidden my-auto">
               <div
                 className={cn(
                   "flex gap-3.5 w-max animate-film-strip-marquee group-hover:[animation-play-state:paused]",
-                  isGalleryOpen && "[animation-play-state:paused]"
+                  (isGalleryOpen || activeVideo !== null) && "[animation-play-state:paused]"
                 )}
               >
                 {loopedVideos.map((item, idx) => (
-                  <Link
+                  <button
                     key={`video-${item.id}-${idx}`}
-                    href={item.videoUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="relative block h-28 w-40 sm:h-32 sm:w-48 shrink-0 overflow-hidden rounded-xs border-2 border-neutral-800 bg-neutral-950 group/frame transition-all duration-300 hover:border-neutral-500 hover:scale-[1.02]"
+                    type="button"
+                    onClick={() => setActiveVideo(item)}
+                    aria-label={`播放视频：${item.title}`}
+                    className="relative block h-28 w-40 sm:h-32 sm:w-48 shrink-0 overflow-hidden rounded-xs border-2 border-neutral-800 bg-neutral-950 group/frame transition-all duration-300 hover:border-neutral-500 hover:scale-[1.02] cursor-pointer text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-400"
                   >
                     <Image
                       src={item.imageSrc}
@@ -523,28 +644,28 @@ export function DualFilmAccordion({
                     />
 
                     {/* 暗色浮层 */}
-                    <div className="absolute inset-0 bg-black/45 opacity-0 group-hover/frame:opacity-100 transition-opacity duration-200 flex flex-col justify-between p-2">
+                    <div className="absolute inset-0 bg-black/45 opacity-0 group-hover/frame:opacity-100 group-focus-visible/frame:opacity-100 transition-opacity duration-200 flex flex-col justify-between p-2">
                       <div className="self-end">
-                        <span className="inline-block text-[9px] uppercase px-1.5 py-0.5 rounded-xs bg-white/20 backdrop-blur-xs text-white font-medium">
+                        <span className="inline-block text-[0.6875rem] uppercase tracking-wider px-1.5 py-0.5 rounded-xs bg-white/20 backdrop-blur-xs text-white font-medium">
                           {item.platform}
                         </span>
                       </div>
                       <div className="flex items-center gap-1.5 text-white">
                         <div className="flex size-5.5 items-center justify-center rounded-full bg-white/90 text-neutral-900 shadow-sm shrink-0">
-                          <Play className="size-2.5 fill-current ml-0.5" />
+                          <Play className="size-2.5 fill-current ml-0.5" aria-hidden="true" />
                         </div>
                         <span className="text-xs font-sans font-medium line-clamp-1 drop-shadow-sm">
                           {item.title}
                         </span>
                       </div>
                     </div>
-                  </Link>
+                  </button>
                 ))}
               </div>
             </div>
 
             {/* 底部齿孔条 */}
-            <div className="flex items-center px-4 pt-2 overflow-hidden gap-3 border-t border-neutral-800/80 shrink-0">
+            <div className="flex items-center px-4 pt-2 overflow-hidden gap-3 border-t border-neutral-800/80 shrink-0" aria-hidden="true">
               {Array.from({ length: 48 }).map((_, i) => (
                 <div
                   key={`video-bottom-sprocket-${i}`}
@@ -554,47 +675,52 @@ export function DualFilmAccordion({
             </div>
           </div>
 
-          {/* 收起状态的刚性立体暗盒：严格锁死尺寸在最左侧，绝无任何拉伸形变 */}
-          <div
+          {/* 收起状态的刚性立体暗盒按钮：键盘可达且严格锁死尺寸在最左侧 */}
+          <button
+            type="button"
+            onClick={() => handleSwitchStrip("video")}
+            aria-label="展开视频胶卷"
+            inert={activeStrip === "video"}
+            tabIndex={activeStrip === "video" ? -1 : 0}
             className={cn(
-              "w-14 sm:w-16 h-full absolute left-0 top-0 flex flex-col items-center justify-between py-4 select-none pointer-events-none z-20",
+              "w-14 sm:w-16 h-full absolute left-0 top-0 flex flex-col items-center justify-between py-4 select-none z-20 cursor-pointer rounded-2xl focus-visible:outline-2 focus-visible:outline-offset-[-3px] focus-visible:outline-blue-400",
               activeStrip === "video"
                 ? "opacity-0 pointer-events-none transition-opacity duration-100 delay-0"
-                : "opacity-100 transition-opacity duration-250 delay-[250ms]"
+                : "opacity-100 pointer-events-auto transition-opacity duration-250 delay-[250ms]"
             )}
           >
             {/* 胶卷引带舌片（右侧微凸） */}
-            <div className="absolute top-1/2 -translate-y-1/2 -right-1 w-1.5 h-9 bg-neutral-950/80 rounded-r-xs pointer-events-none" />
+            <div className="absolute top-1/2 -translate-y-1/2 -right-1 w-1.5 h-9 bg-neutral-950/80 rounded-r-xs pointer-events-none" aria-hidden="true" />
 
             {/* 顶部金属转钮 */}
-            <div className="w-8 h-2 rounded-full bg-neutral-700 border border-neutral-600 shadow-inner shrink-0 flex items-center justify-center">
+            <div className="w-8 h-2 rounded-full bg-neutral-700 border border-neutral-600 shadow-inner shrink-0 flex items-center justify-center" aria-hidden="true">
               <div className="w-2 h-1 rounded-full bg-neutral-900" />
             </div>
 
             {/* 纯净竖排大字：视频 */}
-            <span className="my-auto text-sm sm:text-[15px] font-sans font-bold tracking-[0.3em] text-neutral-300 group-hover:text-white transition-colors [writing-mode:vertical-rl] select-none">
+            <span className="my-auto text-sm sm:text-[0.9375rem] font-sans font-bold tracking-[0.3em] text-neutral-300 group-hover:text-white transition-colors [writing-mode:vertical-rl] select-none">
               视频
             </span>
 
             {/* 底部金属转钮 */}
-            <div className="w-8 h-2 rounded-full bg-neutral-700 border border-neutral-600 shadow-inner shrink-0 flex items-center justify-center">
+            <div className="w-8 h-2 rounded-full bg-neutral-700 border border-neutral-600 shadow-inner shrink-0 flex items-center justify-center" aria-hidden="true">
               <div className="w-2 h-1 rounded-full bg-neutral-900" />
             </div>
-          </div>
+          </button>
         </div>
 
         {/* ==================== 2. 右侧：照片胶卷 ==================== */}
         <div
-          onClick={activeStrip !== "photo" ? () => handleSwitchStrip("photo") : undefined}
           className={cn(
             "h-full rounded-2xl select-none relative overflow-hidden transition-all duration-500 ease-[cubic-bezier(0.16,1,0.3,1)]",
             activeStrip === "photo"
               ? "flex-1 min-w-[240px] bg-neutral-900 border border-neutral-800 shadow-md group cursor-default"
-              : "w-14 sm:w-16 shrink-0 bg-gradient-to-b from-neutral-800 via-neutral-900 to-neutral-950 border border-neutral-700/80 cursor-pointer hover:border-neutral-500"
+              : "w-14 sm:w-16 shrink-0 bg-gradient-to-b from-neutral-800 via-neutral-900 to-neutral-950 border border-neutral-700/80 hover:border-neutral-500"
           )}
         >
           {/* 展开状态的 35mm 照片胶片带：固定右对齐 (right-0)，完全展开后再渐显 (delay-[350ms]) */}
           <div
+            inert={activeStrip !== "photo"}
             className={cn(
               "h-full w-[1400px] absolute right-0 top-0 flex flex-col justify-between py-3 pointer-events-auto",
               activeStrip === "photo"
@@ -603,7 +729,7 @@ export function DualFilmAccordion({
             )}
           >
             {/* 顶部齿孔条 */}
-            <div className="flex justify-end items-center px-4 pb-2 overflow-hidden gap-3 border-b border-neutral-800/80 shrink-0">
+            <div className="flex justify-end items-center px-4 pb-2 overflow-hidden gap-3 border-b border-neutral-800/80 shrink-0" aria-hidden="true">
               {Array.from({ length: 48 }).map((_, i) => (
                 <div
                   key={`photo-top-sprocket-${i}`}
@@ -612,12 +738,12 @@ export function DualFilmAccordion({
               ))}
             </div>
 
-            {/* 随机6张代表作无限循环滚动轨道（使用轻量 480px WebP 缩略图；全屏画廊开启时暂停动画） */}
+            {/* 随机6张代表作无限循环滚动轨道（使用轻量 480px WebP 缩略图；全屏画廊或视频弹窗开启时暂停动画） */}
             <div className="relative w-full py-1 overflow-hidden my-auto">
               <div
                 className={cn(
                   "flex gap-3.5 w-max animate-film-strip-marquee group-hover:[animation-play-state:paused] justify-end",
-                  isGalleryOpen && "[animation-play-state:paused]"
+                  (isGalleryOpen || activeVideo !== null) && "[animation-play-state:paused]"
                 )}
               >
                 {loopedPhotos.map((card, idx) => (
@@ -625,7 +751,8 @@ export function DualFilmAccordion({
                     key={`photo-loop-${card.projectId}-${card.photoIndex}-${idx}`}
                     type="button"
                     onClick={handleOpenGeneralGallery}
-                    className="relative block h-28 w-38 sm:h-32 sm:w-44 shrink-0 overflow-hidden rounded-xs border-2 border-neutral-800 bg-neutral-950 group/frame transition-all duration-300 hover:border-neutral-400 hover:scale-[1.02] cursor-pointer text-left"
+                    aria-label={`打开摄影画廊查看 ${card.projectTitle}`}
+                    className="relative block h-28 w-38 sm:h-32 sm:w-44 shrink-0 overflow-hidden rounded-xs border-2 border-neutral-800 bg-neutral-950 group/frame transition-all duration-300 hover:border-neutral-400 hover:scale-[1.02] cursor-pointer text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-400"
                   >
                     <Image
                       src={getThumbSrc(card.coverSrc)}
@@ -641,7 +768,7 @@ export function DualFilmAccordion({
                     />
 
                     {/* 胶卷项目标签覆盖层 */}
-                    <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/20 to-transparent opacity-0 group-hover/frame:opacity-100 transition-opacity duration-200 flex flex-col justify-end p-2.5">
+                    <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/20 to-transparent opacity-0 group-hover/frame:opacity-100 group-focus-visible/frame:opacity-100 transition-opacity duration-200 flex flex-col justify-end p-2.5">
                       <span className="text-xs font-sans font-medium text-white line-clamp-1 drop-shadow-sm">
                         {card.projectTitle}
                       </span>
@@ -652,7 +779,7 @@ export function DualFilmAccordion({
             </div>
 
             {/* 底部齿孔条 */}
-            <div className="flex justify-end items-center px-4 pt-2 overflow-hidden gap-3 border-t border-neutral-800/80 shrink-0">
+            <div className="flex justify-end items-center px-4 pt-2 overflow-hidden gap-3 border-t border-neutral-800/80 shrink-0" aria-hidden="true">
               {Array.from({ length: 48 }).map((_, i) => (
                 <div
                   key={`photo-bottom-sprocket-${i}`}
@@ -662,132 +789,124 @@ export function DualFilmAccordion({
             </div>
           </div>
 
-          {/* 收起状态的刚性立体暗盒：严格锁死尺寸在最右侧，绝无任何拉伸形变 */}
-          <div
+          {/* 收起状态的刚性立体暗盒按钮：键盘可达且严格锁死尺寸在最右侧 */}
+          <button
+            type="button"
+            onClick={() => handleSwitchStrip("photo")}
+            aria-label="展开照片胶卷"
+            inert={activeStrip === "photo"}
+            tabIndex={activeStrip === "photo" ? -1 : 0}
             className={cn(
-              "w-14 sm:w-16 h-full absolute right-0 top-0 flex flex-col items-center justify-between py-4 select-none pointer-events-none z-20",
+              "w-14 sm:w-16 h-full absolute right-0 top-0 flex flex-col items-center justify-between py-4 select-none z-20 cursor-pointer rounded-2xl focus-visible:outline-2 focus-visible:outline-offset-[-3px] focus-visible:outline-blue-400",
               activeStrip === "photo"
                 ? "opacity-0 pointer-events-none transition-opacity duration-100 delay-0"
-                : "opacity-100 transition-opacity duration-250 delay-[250ms]"
+                : "opacity-100 pointer-events-auto transition-opacity duration-250 delay-[250ms]"
             )}
           >
             {/* 胶卷引带舌片（左侧微凸） */}
-            <div className="absolute top-1/2 -translate-y-1/2 -left-1 w-1.5 h-9 bg-neutral-950/80 rounded-l-xs pointer-events-none" />
+            <div className="absolute top-1/2 -translate-y-1/2 -left-1 w-1.5 h-9 bg-neutral-950/80 rounded-l-xs pointer-events-none" aria-hidden="true" />
 
             {/* 顶部金属转钮 */}
-            <div className="w-8 h-2 rounded-full bg-neutral-700 border border-neutral-600 shadow-inner shrink-0 flex items-center justify-center">
+            <div className="w-8 h-2 rounded-full bg-neutral-700 border border-neutral-600 shadow-inner shrink-0 flex items-center justify-center" aria-hidden="true">
               <div className="w-2 h-1 rounded-full bg-neutral-900" />
             </div>
 
             {/* 纯净竖排大字：照片 */}
-            <span className="my-auto text-sm sm:text-[15px] font-sans font-bold tracking-[0.3em] text-neutral-300 group-hover:text-white transition-colors [writing-mode:vertical-rl] select-none">
+            <span className="my-auto text-sm sm:text-[0.9375rem] font-sans font-bold tracking-[0.3em] text-neutral-300 group-hover:text-white transition-colors [writing-mode:vertical-rl] select-none">
               照片
             </span>
 
             {/* 底部金属转钮 */}
-            <div className="w-8 h-2 rounded-full bg-neutral-700 border border-neutral-600 shadow-inner shrink-0 flex items-center justify-center">
+            <div className="w-8 h-2 rounded-full bg-neutral-700 border border-neutral-600 shadow-inner shrink-0 flex items-center justify-center" aria-hidden="true">
               <div className="w-2 h-1 rounded-full bg-neutral-900" />
             </div>
-          </div>
+          </button>
         </div>
       </div>
 
-      {/* ==================== 3. 统一多级画廊系统（总照片墙 Level 2 / 单张大图灯箱 Level 3） ==================== */}
-      <AnimatePresence>
+      {/* ==================== 3. 原生模态 <dialog> Level 2：总照片墙网格 ==================== */}
+      <dialog
+        ref={galleryDialogRef}
+        {...({ closedby: "any" } as Record<string, string>)}
+        aria-labelledby={galleryTitleId}
+        onClose={handleDialogClose}
+        className="fixed inset-0 m-0 h-dvh w-screen max-h-none max-w-none border-0 bg-neutral-50/[0.98] dark:bg-[#0c0c0c]/[0.98] p-0 text-neutral-900 dark:text-neutral-100 open:flex flex-col select-none overflow-hidden transition-colors backdrop:bg-neutral-50/[0.98] dark:backdrop:bg-[#0c0c0c]/[0.98]"
+      >
         {isGalleryOpen && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.18 }}
-            style={{ willChange: "opacity" }}
-            onClick={() => {
-              if (activePhotoIndex !== null) {
-                setActivePhotoIndex(null);
-              } else {
-                setIsGalleryOpen(false);
-              }
-            }}
-            className="fixed inset-0 z-50 bg-neutral-50/[0.98] dark:bg-[#0c0c0c]/[0.98] text-neutral-900 dark:text-neutral-100 flex flex-col items-center justify-between pt-5 px-5 pb-5 sm:pt-8 sm:px-8 sm:pb-8 select-none overflow-hidden transition-colors"
+          <div
+            onClick={() => setIsGalleryOpen(false)}
+            className="flex-1 w-full min-h-0 flex flex-col items-center justify-between pt-5 px-5 pb-5 sm:pt-8 sm:px-8 sm:pb-8 overflow-hidden"
           >
-            {/* 
-              顶部工具栏（h-9 sm:h-10，与 fixed top-5 right-5 sm:top-8 sm:right-8 的 ThemeToggle 垂直中轴线绝对水平对齐）：
-              左侧标题（删掉返回按钮，纯文本展示），右侧照片数量与桌面端 X 关闭/返回按钮（与下一张按钮右对齐）
-            */}
+            {/* 顶部工具栏 */}
             <div
               onClick={(e) => e.stopPropagation()}
               className="w-full max-w-5xl h-9 sm:h-10 flex items-center justify-between mb-3.5 z-10 shrink-0"
             >
-              {/* 左侧：标题（大图模式显示项目名称，画廊模式显示摄影作品·画廊，左侧无冗余返回按钮） */}
               <div className="flex items-center min-w-0">
-                <span className="text-sm sm:text-base font-sans font-bold tracking-tight truncate max-w-[60vw] sm:max-w-xl">
-                  {currentPhoto ? currentPhoto.project.title : "摄影作品 · 画廊"}
-                </span>
+                <h1
+                  id={galleryTitleId}
+                  className="text-sm sm:text-base font-sans font-bold tracking-tight text-balance truncate max-w-[72vw] sm:max-w-xl"
+                >
+                  照片
+                </h1>
               </div>
 
-              {/* 右侧：照片数量统计与桌面端 X 关闭/返回按钮（与下方下一张照片按钮绝对右对齐）；移动端预留 w-9 占位让位于日夜切换按钮 */}
               <div className="flex items-center gap-3 shrink-0">
-                {activePhotoIndex === null && (
-                  <span className="text-xs font-mono text-neutral-500 dark:text-neutral-400 select-none hidden sm:inline">
-                    {displayPhotos.length} 张照片
-                  </span>
-                )}
+                <span className="text-xs font-mono tabular-nums text-neutral-600 dark:text-neutral-400 select-none hidden sm:inline">
+                  {displayPhotos.length} 张照片
+                </span>
                 <button
                   type="button"
-                  onClick={() => {
-                    if (activePhotoIndex !== null) {
-                      setActivePhotoIndex(null);
-                    } else {
-                      setIsGalleryOpen(false);
-                    }
-                  }}
-                  className="hidden sm:flex items-center justify-center size-10 rounded-full hover:bg-neutral-200 dark:hover:bg-neutral-800 text-neutral-500 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-white transition-colors cursor-pointer"
-                  aria-label={activePhotoIndex !== null ? "返回相册" : "关闭"}
-                  title={activePhotoIndex !== null ? "返回相册" : "关闭"}
+                  onClick={() => setIsGalleryOpen(false)}
+                  className="hidden sm:flex items-center justify-center size-10 rounded-full hover:bg-neutral-200 dark:hover:bg-neutral-800 text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-white transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 dark:focus-visible:outline-blue-400"
+                  aria-label="关闭"
+                  title="关闭"
                 >
-                  <X className="size-5" />
+                  <X className="size-5" aria-hidden="true" />
                 </button>
-                {/* 移动端留白给 ThemeToggle，杜绝任何元素重叠 */}
-                <div className="w-9 h-9 shrink-0 sm:hidden" />
               </div>
             </div>
 
-            {/* 
-              视图主体：
-              通过外层相对定位容器包裹 Level 2（照片网格）与 Level 3（大图灯箱），
-              网格常驻 DOM 中，杜绝因卸载/挂载导致相册滚动位置丢失并重置为顶部
-            */}
+            {/* Level 2: 完整照片墙网格 */}
             <div className="relative w-full max-w-5xl flex-1 my-auto min-h-0 flex flex-col items-center justify-center overflow-hidden">
-              {/* ==================== Level 2: 完整照片墙网格 ==================== */}
               <div
                 ref={galleryScrollContainerRef}
                 onScroll={handleGalleryScroll}
                 onClick={(e) => e.stopPropagation()}
-                className={cn(
-                  "w-full h-full overflow-y-auto py-1 flex flex-col scrollbar-none",
-                  activePhotoIndex !== null ? "invisible pointer-events-none" : "visible pointer-events-auto"
-                )}
+                className="w-full h-full overflow-y-auto py-1 flex flex-col no-scrollbar"
               >
-                {/* 
-                  一级分类胶囊：横向手风琴连体药丸条，使用 startTransition 彻底解决卡顿 
-                */}
-                <div className="inline-flex items-center p-1 rounded-full bg-neutral-100 dark:bg-neutral-800/90 border border-neutral-200/80 dark:border-neutral-700/80 shrink-0 self-start mb-2 overflow-x-auto scrollbar-none max-w-full">
-                  {[
-                    { id: "all" as const, label: "全部", count: photoCounts.all },
-                    { id: "tws" as const, label: "TodayWellSpent", count: photoCounts.tws },
-                    { id: "personal" as const, label: "个人摄影", count: photoCounts.personal },
-                  ].map((cat) => {
+                {/* 一级分类胶囊 Tablist */}
+                <div
+                  role="tablist"
+                  aria-label="摄影作品分类"
+                  className="inline-flex items-center p-1 rounded-full bg-neutral-100 dark:bg-neutral-800/90 border border-neutral-200/80 dark:border-neutral-700/80 shrink-0 self-start mb-2 overflow-x-auto no-scrollbar max-w-full"
+                >
+                  {MAIN_CATEGORIES.map((cat, idx) => {
                     const isActive = mainCategory === cat.id;
+                    const count =
+                      cat.id === "all"
+                        ? photoCounts.all
+                        : cat.id === "tws"
+                          ? photoCounts.tws
+                          : photoCounts.personal;
                     return (
                       <button
                         key={`main-cat-${cat.id}`}
+                        ref={(el) => {
+                          mainTabRefs.current[cat.id] = el;
+                        }}
+                        id={`gallery-tab-${cat.id}`}
                         type="button"
+                        role="tab"
+                        aria-selected={isActive}
+                        tabIndex={isActive ? 0 : -1}
+                        onKeyDown={(e) => handleMainTabKeyDown(e, idx)}
                         onClick={() => handleSelectMainCategory(cat.id)}
                         className={cn(
-                          "relative rounded-full text-xs font-sans whitespace-nowrap transition-colors cursor-pointer select-none z-10 flex items-center gap-1.5",
+                          "relative rounded-full px-3.5 py-1.5 text-xs font-sans whitespace-nowrap transition-colors cursor-pointer select-none z-10 flex items-center gap-1.5 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-blue-600 dark:focus-visible:outline-blue-400",
                           isActive
-                            ? "px-4 py-1.5 font-semibold text-white dark:text-neutral-900"
-                            : "px-3 py-1.5 font-medium text-neutral-600 dark:text-neutral-400 hover:text-black dark:hover:text-white"
+                            ? "font-semibold text-white dark:text-neutral-900"
+                            : "font-medium text-neutral-600 dark:text-neutral-400 hover:text-black dark:hover:text-white"
                         )}
                       >
                         {isActive && (
@@ -800,20 +919,18 @@ export function DualFilmAccordion({
                         <span>{cat.label}</span>
                         <span
                           className={cn(
-                            "text-[10px] tabular-nums font-mono",
-                            isActive ? "opacity-90" : "opacity-60"
+                            "text-[0.625rem] tabular-nums font-mono",
+                            isActive ? "opacity-90" : "opacity-75"
                           )}
                         >
-                          ({cat.count})
+                          ({count})
                         </span>
                       </button>
                     );
                   })}
                 </div>
 
-                {/* 
-                  TodayWellSpent 二级项目胶囊（与父胶囊统一为圆角 rounded-full，分两排排列） 
-                */}
+                {/* TodayWellSpent 二级项目胶囊 */}
                 <AnimatePresence>
                   {mainCategory === "tws" && (
                     <motion.div
@@ -823,18 +940,19 @@ export function DualFilmAccordion({
                       transition={{ duration: 0.25, ease: [0.16, 1, 0.3, 1] }}
                       className="mb-3 shrink-0 overflow-hidden"
                     >
-                      <div className="grid grid-rows-2 grid-flow-col auto-cols-max gap-1.5 overflow-x-auto scrollbar-none py-0.5 max-w-full">
+                      <div className="grid grid-rows-2 grid-flow-col auto-cols-max gap-1.5 overflow-x-auto no-scrollbar py-0.5 max-w-full">
                         <button
                           type="button"
+                          aria-pressed={twsSubCategory === "all"}
                           onClick={() => handleSelectTwsSubCategory("all")}
                           className={cn(
-                            "px-3 py-1 rounded-full text-xs font-sans whitespace-nowrap transition-all cursor-pointer text-left border",
+                            "px-3 py-1 rounded-full text-xs font-sans whitespace-nowrap transition-all cursor-pointer text-left border tabular-nums focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 dark:focus-visible:outline-blue-400",
                             twsSubCategory === "all"
                               ? "bg-neutral-800 text-white dark:bg-white dark:text-neutral-900 font-semibold border-transparent shadow-xs"
                               : "bg-neutral-100 dark:bg-neutral-800/80 text-neutral-600 dark:text-neutral-400 hover:text-black dark:hover:text-white border-neutral-200/70 dark:border-neutral-700/70"
                           )}
                         >
-                          全部 TWS 项目 (197)
+                          全部 TWS 项目 ({photoCounts.tws})
                         </button>
 
                         {photoProjects
@@ -843,9 +961,10 @@ export function DualFilmAccordion({
                             <button
                               key={`tws-sub-${p.id}`}
                               type="button"
+                              aria-pressed={twsSubCategory === p.id}
                               onClick={() => handleSelectTwsSubCategory(p.id)}
                               className={cn(
-                                "px-3 py-1 rounded-full text-xs font-sans whitespace-nowrap transition-all cursor-pointer text-left border",
+                                "px-3 py-1 rounded-full text-xs font-sans whitespace-nowrap transition-all cursor-pointer text-left border tabular-nums focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 dark:focus-visible:outline-blue-400",
                                 twsSubCategory === p.id
                                   ? "bg-neutral-800 text-white dark:bg-white dark:text-neutral-900 font-semibold border-transparent shadow-xs"
                                   : "bg-neutral-100 dark:bg-neutral-800/80 text-neutral-600 dark:text-neutral-400 hover:text-black dark:hover:text-white border-neutral-200/70 dark:border-neutral-700/70"
@@ -859,8 +978,12 @@ export function DualFilmAccordion({
                   )}
                 </AnimatePresence>
 
-                {/* 照片网格展示（使用 480px WebP 缩略图 + content-visibility 离屏跳过渲染 + decoding="async"） */}
-                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3 pt-1">
+                {/* 照片网格展示 */}
+                <div
+                  role="tabpanel"
+                  aria-labelledby={`gallery-tab-${mainCategory}`}
+                  className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3 pt-1"
+                >
                   {visiblePhotos.map((item, idx) => {
                     const thumbUrl = getThumbSrc(item.src);
                     return (
@@ -868,8 +991,9 @@ export function DualFilmAccordion({
                         key={`grid-photo-${item.project.id}-${item.indexInProject}-${idx}`}
                         type="button"
                         data-photo-grid-idx={idx}
+                        aria-label={`查看 ${item.project.title} 第 ${idx + 1} 张照片`}
                         onClick={() => handleSelectPhotoToLightbox(idx)}
-                        className="relative aspect-[4/3] rounded-lg overflow-hidden border border-neutral-200 dark:border-neutral-800 bg-neutral-100 dark:bg-neutral-900 group transition-transform duration-300 will-change-transform hover:scale-[1.01] hover:border-neutral-400 cursor-pointer text-left shadow-2xs [content-visibility:auto] [contain-intrinsic-size:auto_280px]"
+                        className="relative aspect-[4/3] rounded-lg overflow-hidden border border-neutral-200 dark:border-neutral-800 bg-neutral-100 dark:bg-neutral-900 group transition-transform duration-300 hover:scale-[1.01] hover:border-neutral-400 cursor-pointer text-left shadow-2xs [content-visibility:auto] [contain-intrinsic-size:auto_280px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 dark:focus-visible:outline-blue-400"
                       >
                         <Image
                           src={thumbUrl}
@@ -884,9 +1008,8 @@ export function DualFilmAccordion({
                             if (t.src !== item.src) t.src = item.src;
                           }}
                         />
-                        {/* 项目名浮层 */}
-                        <div className="absolute inset-x-0 bottom-0 p-1.5 bg-gradient-to-t from-black/70 via-black/30 to-transparent opacity-0 group-hover:opacity-100 transition-opacity">
-                          <span className="text-[11px] font-sans font-medium text-white truncate block drop-shadow-sm">
+                        <div className="absolute inset-x-0 bottom-0 p-1.5 bg-gradient-to-t from-black/70 via-black/30 to-transparent opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity">
+                          <span className="text-[0.6875rem] font-sans font-medium text-white truncate block drop-shadow-sm">
                             {item.project.title}
                           </span>
                         </div>
@@ -898,153 +1021,209 @@ export function DualFilmAccordion({
                 {/* 触底加载哨兵 */}
                 <div ref={sentinelRef} className="h-10 w-full shrink-0" />
               </div>
-
-              {/* ==================== Level 3: 单张大图灯箱放大查看 ==================== */}
-              {activePhotoIndex !== null && (
-                <div
-                  onClick={(e) => e.stopPropagation()}
-                  onTouchStart={handleTouchStart}
-                  onTouchEnd={handleTouchEnd}
-                  className="absolute inset-0 flex items-center justify-center my-auto min-h-0 z-20"
-                >
-                  {/* 居中大图核心区（仅大图加载高清原图） */}
-                  <div className="relative w-full max-w-4xl h-[66vh] max-h-[70vh] flex items-center justify-center mx-auto">
-                    {currentPhoto && (
-                      <Image
-                        src={currentPhoto.src}
-                        alt={`${currentPhoto.project.title} #${activePhotoIndex + 1}`}
-                        fill
-                        sizes="(max-width: 1024px) 95vw, 1000px"
-                        className="object-contain drop-shadow-2xl rounded-sm select-none"
-                        priority
-                        decoding="async"
-                      />
-                    )}
-                  </div>
-
-                  {/* 上一张按钮（桌面端展示，左对齐 max-w-5xl 容器边缘，移动端隐藏改用滑动手势） */}
-                  <button
-                    type="button"
-                    onClick={handlePrevPhoto}
-                    className="hidden sm:flex items-center justify-center size-10 rounded-full absolute left-0 top-1/2 -translate-y-1/2 hover:bg-neutral-200 dark:hover:bg-neutral-800 text-neutral-600 dark:text-neutral-300 hover:text-neutral-900 dark:hover:text-white transition-colors cursor-pointer z-20"
-                    aria-label="上一张照片"
-                  >
-                    <ChevronLeft className="size-6" />
-                  </button>
-
-                  {/* 下一张按钮（桌面端展示，与顶部 X 按钮严格右对齐，移动端隐藏改用滑动手势） */}
-                  <button
-                    type="button"
-                    onClick={handleNextPhoto}
-                    className="hidden sm:flex items-center justify-center size-10 rounded-full absolute right-0 top-1/2 -translate-y-1/2 hover:bg-neutral-200 dark:hover:bg-neutral-800 text-neutral-600 dark:text-neutral-300 hover:text-neutral-900 dark:hover:text-white transition-colors cursor-pointer z-20"
-                    aria-label="下一张照片"
-                  >
-                    <ChevronRight className="size-6" />
-                  </button>
-
-                  {/* 仅在 Lightbox 模式下预加载相邻上一张与下一张的高清大图，避免一次性并发请求 */}
-                  <div className="hidden pointer-events-none" aria-hidden="true">
-                    {activePhotoIndex > 0 && (
-                      <Image
-                        src={displayPhotos[activePhotoIndex - 1].src}
-                        alt=""
-                        width={1}
-                        height={1}
-                        priority
-                        decoding="async"
-                      />
-                    )}
-                    {activePhotoIndex < displayPhotos.length - 1 && (
-                      <Image
-                        src={displayPhotos[activePhotoIndex + 1].src}
-                        alt=""
-                        width={1}
-                        height={1}
-                        priority
-                        decoding="async"
-                      />
-                    )}
-                  </div>
-                </div>
-              )}
             </div>
 
-            {/* 
-              照片数量：居中显示在大图下方、胶带缩略图正上方（显示当前分类下的张数，如 4 / 207）
-            */}
-            {activePhotoIndex !== null && (
-              <div className="w-full text-center text-xs font-mono text-neutral-500 dark:text-neutral-400 py-1 shrink-0 select-none">
-                {activePhotoIndex + 1} / {displayPhotos.length}
-              </div>
-            )}
-
-            {/* 
-              在大图模式下，底部提供当前分类照片的横向胶带缩略图条：
-              1. 虚拟切片渲染：当前索引前后各 15 张渲染轻量 WebP 缩略图，其余渲染轻量占位色块，杜绝 200+ 张图片同时挂载；
-              2. 纯数学滚动定位：彻底消除 DOM 读取与 Forced Layout Thrashing！
-            */}
-            {activePhotoIndex !== null && (
+            {/* 移动端常驻右下角退出按钮（Level 2） */}
+            {activePhotoIndex === null && (
               <div
                 onClick={(e) => e.stopPropagation()}
-                ref={stripContainerRef}
-                className="w-full max-w-2xl overflow-x-auto py-1 shrink-0 flex items-center justify-start gap-1.5 scrollbar-none px-4 relative"
+                className="fixed bottom-6 right-5 sm:bottom-8 sm:right-8 sm:hidden z-20 flex flex-col items-end pointer-events-auto"
               >
-                {displayPhotos.map((thumbItem, tIdx) => {
-                  const isActive = tIdx === activePhotoIndex;
-                  const isNear = Math.abs(tIdx - activePhotoIndex) <= 15;
-                  const thumbUrl = getThumbSrc(thumbItem.src);
-
-                  return (
-                    <button
-                      key={`thumb-${thumbItem.project.id}-${thumbItem.indexInProject}-${tIdx}`}
-                      type="button"
-                      onClick={() => {
-                        setActivePhotoIndex(tIdx);
-                        lastActivePhotoIndexRef.current = tIdx;
-                        handleUserActivity();
-                      }}
-                      className={cn(
-                        "relative size-9 sm:size-10 shrink-0 rounded-xs overflow-hidden transition-transform cursor-pointer",
-                        isActive
-                          ? "opacity-100 scale-105"
-                          : "opacity-45 hover:opacity-85 border border-neutral-300 dark:border-neutral-800",
-                        !isNear && "bg-neutral-200/50 dark:bg-neutral-800/50"
-                      )}
-                      aria-label={`查看第 ${tIdx + 1} 张照片`}
+                <AnimatePresence>
+                  {showReturnHint && (
+                    <motion.div
+                      initial={{ opacity: 0, scale: 0.85, y: 6 }}
+                      animate={{ opacity: 1, scale: 1, y: 0 }}
+                      exit={{ opacity: 0, scale: 0.85, y: 6 }}
+                      transition={{ duration: 0.25 }}
+                      aria-hidden="true"
+                      className="relative mb-2 mr-1 flex flex-col items-center select-none pointer-events-none"
                     >
-                      {isNear ? (
-                        <Image
-                          src={thumbUrl}
-                          alt=""
-                          fill
-                          sizes="40px"
-                          className="object-cover"
-                          decoding="async"
-                          loading="lazy"
-                          onError={(e) => {
-                            const t = e.currentTarget as HTMLImageElement;
-                            if (t.src !== thumbItem.src) t.src = thumbItem.src;
-                          }}
-                        />
-                      ) : null}
-                      {/* 本地发光高亮框（锁死在当前缩略图内部，绝不可能跳出胶带范围） */}
-                      {isActive && (
-                        <div className="absolute inset-0 rounded-xs border-2 border-[#3b82f6] shadow-[0_0_8px_rgba(59,130,246,0.7)] pointer-events-none" />
-                      )}
-                    </button>
-                  );
-                })}
+                      <span className="text-xs font-sans font-semibold text-blue-600 dark:text-[#3b82f6] tracking-wide whitespace-nowrap drop-shadow-xs">
+                        点击返回
+                      </span>
+                      <svg
+                        width="36"
+                        height="36"
+                        viewBox="0 0 36 36"
+                        fill="none"
+                        aria-hidden="true"
+                        className="text-blue-600 dark:text-[#3b82f6] mt-0.5 ml-3 select-none"
+                      >
+                        <path d="M6 6 C 16 6, 28 14, 30 31" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" />
+                        <path d="M23 26 C 27 29, 29 30, 30 31" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" />
+                        <path d="M32 23 C 32 26, 31 29, 30 31" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" />
+                      </svg>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowReturnHint(false);
+                    setIsGalleryOpen(false);
+                  }}
+                  className={cn(
+                    "relative flex items-center justify-center size-9 sm:size-10 rounded-full",
+                    "border transition-all duration-300 cursor-pointer shadow-xs active:scale-95",
+                    "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 dark:focus-visible:outline-blue-400",
+                    "bg-white/90 text-neutral-800 border-black/10 hover:border-black/20 hover:bg-white",
+                    "dark:bg-neutral-900/90 dark:text-neutral-200 dark:border-white/15 dark:hover:border-white/30 dark:hover:bg-neutral-800"
+                  )}
+                  aria-label="退出相册"
+                  title="退出相册"
+                >
+                  <X className="size-4" aria-hidden="true" />
+                </button>
               </div>
             )}
+          </div>
+        )}
+      </dialog>
 
-            {/* 
-              移动端专属常驻右下角悬浮返回按钮：
-              1. 尺寸与样式完全复制日夜切换按钮（size-9 sm:size-10，暗色下带 border-white/15 微光细边框，杜绝黑色隐形）
-              2. 垂直与日夜切换按钮严格右对齐 (right-5)
-              3. 图标统一为标准的 X 图标
-              4. 停留超过 5 秒提示：纯蓝色文本“点击返回”（无胶囊背景），手绘箭头精准扎向按钮顶部
-            */}
-            <div className="fixed bottom-6 right-5 sm:bottom-8 sm:right-8 sm:hidden z-[70] flex flex-col items-end pointer-events-auto">
+      {/* ==================== 4. 原生模态 <dialog> Level 3：单张大图灯箱（独立顶层，Esc 原生退回 Level 2） ==================== */}
+      <dialog
+        ref={lightboxDialogRef}
+        {...({ closedby: "any" } as Record<string, string>)}
+        aria-labelledby={lightboxTitleId}
+        onClose={handleLightboxClose}
+        className="fixed inset-0 m-0 h-dvh w-screen max-h-none max-w-none border-0 bg-neutral-50/[0.98] dark:bg-[#0c0c0c]/[0.98] p-0 text-neutral-900 dark:text-neutral-100 open:flex flex-col select-none overflow-hidden transition-colors backdrop:bg-transparent"
+      >
+        {isGalleryOpen && activePhotoIndex !== null && (
+          <div
+            onClick={() => setActivePhotoIndex(null)}
+            className="flex-1 w-full min-h-0 flex flex-col items-center justify-between pt-5 px-5 pb-5 sm:pt-8 sm:px-8 sm:pb-8 overflow-hidden"
+          >
+            {/* 顶部工具栏 */}
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-5xl h-9 sm:h-10 flex items-center justify-between mb-3.5 z-10 shrink-0"
+            >
+              <div className="flex items-center min-w-0">
+                <h1
+                  id={lightboxTitleId}
+                  className="text-sm sm:text-base font-sans font-bold tracking-tight text-balance truncate max-w-[72vw] sm:max-w-xl"
+                >
+                  {currentPhoto ? currentPhoto.project.title : "摄影作品"}
+                </h1>
+              </div>
+
+              <div className="flex items-center gap-3 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setActivePhotoIndex(null)}
+                  className="hidden sm:flex items-center justify-center size-10 rounded-full hover:bg-neutral-200 dark:hover:bg-neutral-800 text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-white transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 dark:focus-visible:outline-blue-400"
+                  aria-label="返回相册"
+                  title="返回相册"
+                >
+                  <X className="size-5" aria-hidden="true" />
+                </button>
+              </div>
+            </div>
+
+            {/* 居中大图核心区 */}
+            <div
+              onClick={(e) => e.stopPropagation()}
+              onTouchStart={handleTouchStart}
+              onTouchEnd={handleTouchEnd}
+              className="relative w-full max-w-5xl flex-1 my-auto min-h-0 flex items-center justify-center"
+            >
+              <div className="relative w-full max-w-4xl h-[66vh] max-h-[70vh] flex items-center justify-center mx-auto">
+                {currentPhoto && (
+                  <Image
+                    src={currentPhoto.src}
+                    alt={`${currentPhoto.project.title} #${activePhotoIndex + 1}`}
+                    fill
+                    sizes="(max-width: 1024px) 95vw, 1000px"
+                    className="object-contain drop-shadow-2xl rounded-sm select-none"
+                    priority
+                    decoding="async"
+                  />
+                )}
+              </div>
+
+              <button
+                type="button"
+                onClick={handlePrevPhoto}
+                className="hidden sm:flex items-center justify-center size-10 rounded-full absolute left-0 top-1/2 -translate-y-1/2 hover:bg-neutral-200 dark:hover:bg-neutral-800 text-neutral-600 dark:text-neutral-300 hover:text-neutral-900 dark:hover:text-white transition-colors cursor-pointer z-20 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 dark:focus-visible:outline-blue-400"
+                aria-label="上一张照片"
+              >
+                <ChevronLeft className="size-6" aria-hidden="true" />
+              </button>
+
+              <button
+                type="button"
+                onClick={handleNextPhoto}
+                className="hidden sm:flex items-center justify-center size-10 rounded-full absolute right-0 top-1/2 -translate-y-1/2 hover:bg-neutral-200 dark:hover:bg-neutral-800 text-neutral-600 dark:text-neutral-300 hover:text-neutral-900 dark:hover:text-white transition-colors cursor-pointer z-20 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 dark:focus-visible:outline-blue-400"
+                aria-label="下一张照片"
+              >
+                <ChevronRight className="size-6" aria-hidden="true" />
+              </button>
+            </div>
+
+            {/* 照片数量 */}
+            <div className="w-full text-center text-xs font-mono tabular-nums text-neutral-600 dark:text-neutral-400 py-1 shrink-0 select-none">
+              {activePhotoIndex + 1} / {displayPhotos.length}
+            </div>
+
+            {/* 底部胶带缩略图条 */}
+            <div
+              onClick={(e) => e.stopPropagation()}
+              ref={stripContainerRef}
+              className="w-full max-w-2xl overflow-x-auto py-1 shrink-0 flex items-center justify-start gap-1.5 no-scrollbar px-4 relative"
+            >
+              {displayPhotos.map((thumbItem, tIdx) => {
+                const isActive = tIdx === activePhotoIndex;
+                const isNear = Math.abs(tIdx - activePhotoIndex) <= 15;
+                const thumbUrl = getThumbSrc(thumbItem.src);
+
+                return (
+                  <button
+                    key={`thumb-${thumbItem.project.id}-${thumbItem.indexInProject}-${tIdx}`}
+                    type="button"
+                    onClick={() => {
+                      setActivePhotoIndex(tIdx);
+                      lastActivePhotoIndexRef.current = tIdx;
+                      handleUserActivity();
+                    }}
+                    className={cn(
+                      "relative size-9 sm:size-10 shrink-0 rounded-xs overflow-hidden transition-transform cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600 dark:focus-visible:outline-blue-400",
+                      isActive
+                        ? "opacity-100 scale-105"
+                        : "opacity-45 hover:opacity-85 border border-neutral-300 dark:border-neutral-800",
+                      !isNear && "bg-neutral-200/50 dark:bg-neutral-800/50"
+                    )}
+                    aria-label={`查看第 ${tIdx + 1} 张照片`}
+                  >
+                    {isNear ? (
+                      <Image
+                        src={thumbUrl}
+                        alt=""
+                        fill
+                        sizes="40px"
+                        className="object-cover"
+                        decoding="async"
+                        loading="lazy"
+                        onError={(e) => {
+                          const t = e.currentTarget as HTMLImageElement;
+                          if (t.src !== thumbItem.src) t.src = thumbItem.src;
+                        }}
+                      />
+                    ) : null}
+                    {isActive && (
+                      <div className="absolute inset-0 rounded-xs border-2 border-[#3b82f6] shadow-[0_0_8px_rgba(59,130,246,0.7)] pointer-events-none" />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* 移动端常驻右下角返回按钮（Level 3） */}
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="fixed bottom-6 right-5 sm:bottom-8 sm:right-8 sm:hidden z-20 flex flex-col items-end pointer-events-auto"
+            >
               <AnimatePresence>
                 {showReturnHint && (
                   <motion.div
@@ -1052,38 +1231,23 @@ export function DualFilmAccordion({
                     animate={{ opacity: 1, scale: 1, y: 0 }}
                     exit={{ opacity: 0, scale: 0.85, y: 6 }}
                     transition={{ duration: 0.25 }}
+                    aria-hidden="true"
                     className="relative mb-2 mr-1 flex flex-col items-center select-none pointer-events-none"
                   >
-                    {/* 纯蓝色文本，无胶囊背景 */}
-                    <span className="text-xs font-sans font-semibold text-[#3b82f6] tracking-wide whitespace-nowrap drop-shadow-xs">
+                    <span className="text-xs font-sans font-semibold text-blue-600 dark:text-[#3b82f6] tracking-wide whitespace-nowrap drop-shadow-xs">
                       点击返回
                     </span>
-                    {/* 手绘箭头弧线精准扎向右下角返回按钮 */}
                     <svg
                       width="36"
                       height="36"
                       viewBox="0 0 36 36"
                       fill="none"
-                      className="text-[#3b82f6] mt-0.5 ml-3 select-none"
+                      aria-hidden="true"
+                      className="text-blue-600 dark:text-[#3b82f6] mt-0.5 ml-3 select-none"
                     >
-                      <path
-                        d="M6 6 C 16 6, 28 14, 30 31"
-                        stroke="currentColor"
-                        strokeWidth="2.2"
-                        strokeLinecap="round"
-                      />
-                      <path
-                        d="M23 26 C 27 29, 29 30, 30 31"
-                        stroke="currentColor"
-                        strokeWidth="2.2"
-                        strokeLinecap="round"
-                      />
-                      <path
-                        d="M32 23 C 32 26, 31 29, 30 31"
-                        stroke="currentColor"
-                        strokeWidth="2.2"
-                        strokeLinecap="round"
-                      />
+                      <path d="M6 6 C 16 6, 28 14, 30 31" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" />
+                      <path d="M23 26 C 27 29, 29 30, 30 31" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" />
+                      <path d="M32 23 C 32 26, 31 29, 30 31" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" />
                     </svg>
                   </motion.div>
                 )}
@@ -1093,27 +1257,174 @@ export function DualFilmAccordion({
                 type="button"
                 onClick={() => {
                   setShowReturnHint(false);
-                  if (activePhotoIndex !== null) {
-                    setActivePhotoIndex(null);
-                  } else {
-                    setIsGalleryOpen(false);
-                  }
+                  setActivePhotoIndex(null);
                 }}
                 className={cn(
                   "relative flex items-center justify-center size-9 sm:size-10 rounded-full",
                   "border transition-all duration-300 cursor-pointer shadow-xs active:scale-95",
+                  "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 dark:focus-visible:outline-blue-400",
                   "bg-white/90 text-neutral-800 border-black/10 hover:border-black/20 hover:bg-white",
                   "dark:bg-neutral-900/90 dark:text-neutral-200 dark:border-white/15 dark:hover:border-white/30 dark:hover:bg-neutral-800"
                 )}
-                aria-label={activePhotoIndex !== null ? "返回相册" : "退出相册"}
-                title={activePhotoIndex !== null ? "返回相册" : "退出相册"}
+                aria-label="返回相册"
+                title="返回相册"
               >
-                <X className="size-4" />
+                <X className="size-4" aria-hidden="true" />
               </button>
+            </div>
+          </div>
+        )}
+      </dialog>
+
+      {/* ==================== 5. 原生模态 <dialog>：视频项目播放弹窗 ==================== */}
+      <dialog
+        ref={videoDialogRef}
+        {...({ closedby: "any" } as Record<string, string>)}
+        aria-labelledby={videoTitleId}
+        onClose={() => setActiveVideo(null)}
+        onPointerDown={(e) => {
+          if (!("closedBy" in HTMLDialogElement.prototype)) {
+            videoPressedOutsideRef.current = isOutsideDialog(e, e.currentTarget);
+          }
+        }}
+        onPointerUp={(e) => {
+          if (
+            !("closedBy" in HTMLDialogElement.prototype) &&
+            videoPressedOutsideRef.current &&
+            isOutsideDialog(e, e.currentTarget)
+          ) {
+            setActiveVideo(null);
+          }
+          videoPressedOutsideRef.current = false;
+        }}
+        className="fixed inset-0 m-auto w-[min(92vw,920px)] max-h-[90dvh] rounded-2xl border border-neutral-200/90 dark:border-neutral-700/80 bg-white dark-surface-3 p-0 text-neutral-900 dark:text-neutral-100 shadow-[0_24px_64px_rgba(0,0,0,0.35)] overflow-hidden open:flex flex-col select-none backdrop:bg-black/65 backdrop:backdrop-blur-xs"
+      >
+        {activeVideo && (
+          <motion.div
+            initial={shouldReduceMotion ? { opacity: 0 } : { opacity: 0, scale: 0.96, y: 10 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            transition={
+              shouldReduceMotion
+                ? { duration: 0.12 }
+                : { duration: 0.22, ease: [0.16, 1, 0.3, 1] }
+            }
+            className="flex flex-col min-h-0 max-h-[90dvh] w-full font-sans"
+          >
+            {/* 顶部标题栏 */}
+            <div className="flex items-center justify-between gap-3 px-4 py-3 sm:px-5 sm:py-3.5 border-b border-neutral-200/80 dark:border-neutral-800/80 shrink-0">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[0.6875rem] font-mono font-medium uppercase tracking-wider bg-neutral-100 text-neutral-700 dark:bg-neutral-800 dark:text-neutral-300 shrink-0">
+                  {activeVideo.platform === "bilibili" ? "Bilibili" : "Vimeo"}
+                </span>
+                <h2
+                  id={videoTitleId}
+                  className="text-sm sm:text-base font-bold tracking-tight truncate text-neutral-900 dark:text-neutral-100"
+                >
+                  {activeVideo.title}
+                </h2>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setActiveVideo(null)}
+                aria-label="关闭视频弹窗"
+                title="关闭"
+                className="flex items-center justify-center size-8 sm:size-9 rounded-full shrink-0 text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-white hover:bg-neutral-100 dark:hover:bg-neutral-800 transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 dark:focus-visible:outline-blue-400"
+              >
+                <X className="size-4 sm:size-5" aria-hidden="true" />
+              </button>
+            </div>
+
+            {/* 16:9 官方嵌入播放区 */}
+            <div className="w-full aspect-video bg-black shrink-0 relative">
+              {activeVideoEmbedUrl ? (
+                <iframe
+                  key={activeVideo.id}
+                  src={activeVideoEmbedUrl}
+                  title={activeVideo.title}
+                  className="size-full border-0"
+                  allow="autoplay; fullscreen; picture-in-picture; encrypted-media"
+                  allowFullScreen
+                  referrerPolicy="strict-origin-when-cross-origin"
+                />
+              ) : (
+                <div className="size-full flex flex-col items-center justify-center gap-3 p-6 text-center text-neutral-300">
+                  <p className="text-sm">当前视频无法内嵌播放</p>
+                  <a
+                    href={activeVideo.videoUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-white text-neutral-900 px-3.5 py-2 text-xs font-medium hover:bg-neutral-200 transition-colors"
+                  >
+                    <span>打开原页面</span>
+                    <ExternalLink className="size-3.5" aria-hidden="true" />
+                  </a>
+                </div>
+              )}
+            </div>
+
+            {/* 下方：原页面跳转链接 + 其他视频切换列表 */}
+            <div className="p-4 sm:px-5 sm:py-4 space-y-3 overflow-y-auto min-h-0">
+              <div className="flex items-center justify-between gap-3 flex-wrap">
+                <div className="flex items-center gap-2 text-xs text-neutral-600 dark:text-neutral-400">
+                  <span className="font-semibold text-neutral-800 dark:text-neutral-200">
+                    其他视频
+                  </span>
+                  <span className="font-mono tabular-nums">共 {otherVideos.length} 个</span>
+                </div>
+
+                <a
+                  href={activeVideo.videoUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-200/90 dark:border-neutral-700/80 bg-neutral-100/80 dark:bg-neutral-800/80 px-3 py-1.5 text-xs font-medium text-neutral-800 dark:text-neutral-200 hover:bg-neutral-200/80 dark:hover:bg-neutral-700/80 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 dark:focus-visible:outline-blue-400"
+                >
+                  <span>
+                    {activeVideo.platform === "bilibili"
+                      ? "前往 Bilibili 原页面"
+                      : "前往 Vimeo 原页面"}
+                  </span>
+                  <ExternalLink className="size-3.5 shrink-0" aria-hidden="true" />
+                </a>
+              </div>
+
+              <div className="flex gap-2.5 overflow-x-auto pb-1 no-scrollbar">
+                {otherVideos.map((item) => (
+                  <button
+                    key={`modal-video-${item.id}`}
+                    type="button"
+                    onClick={() => setActiveVideo(item)}
+                    aria-label={`切换播放：${item.title}`}
+                    className="group/playlist w-36 sm:w-44 shrink-0 text-left space-y-1.5 cursor-pointer rounded-lg p-1 transition-colors hover:bg-neutral-100 dark:hover:bg-neutral-800/70 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600 dark:focus-visible:outline-blue-400"
+                  >
+                    <div className="relative aspect-video w-full overflow-hidden rounded-md border border-neutral-200/80 dark:border-neutral-700/80 bg-neutral-950">
+                      <Image
+                        src={item.imageSrc}
+                        alt={item.title}
+                        fill
+                        sizes="176px"
+                        className="object-cover transition-transform duration-300 group-hover/playlist:scale-105"
+                        decoding="async"
+                      />
+                      <span className="absolute top-1 right-1 px-1.5 py-0.5 rounded-xs bg-black/70 text-[0.625rem] font-mono uppercase tracking-wider text-white">
+                        {item.platform}
+                      </span>
+                      <div className="absolute inset-0 flex items-center justify-center bg-black/25 opacity-0 group-hover/playlist:opacity-100 transition-opacity">
+                        <div className="flex size-7 items-center justify-center rounded-full bg-white/95 text-neutral-900 shadow-sm">
+                          <Play className="size-3 fill-current ml-0.5" aria-hidden="true" />
+                        </div>
+                      </div>
+                    </div>
+                    <p className="text-xs font-medium text-neutral-800 dark:text-neutral-200 line-clamp-1">
+                      {item.title}
+                    </p>
+                  </button>
+                ))}
+              </div>
             </div>
           </motion.div>
         )}
-      </AnimatePresence>
+      </dialog>
     </>
   );
 }

@@ -1,5 +1,3 @@
-"use client";
-
 import React from "react";
 import { projectsPage } from "@/data/portfolio-data";
 import { DualFilmAccordion } from "@/components/ui/opensourceui/DualFilmAccordion";
@@ -9,7 +7,7 @@ export function ProjectsScaffoldSection() {
     <section id="projects" className="w-full space-y-4 pt-2">
       {/* 标题 */}
       <div>
-        <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-neutral-900 dark:text-neutral-100">
+        <h2 className="text-xl leading-tight font-bold tracking-tight text-balance text-neutral-900 dark:text-neutral-100">
           项目
         </h2>
       </div>

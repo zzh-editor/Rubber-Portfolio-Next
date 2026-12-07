@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useRef, useEffect } from "react";
+import React, { useState, useRef, useEffect, useCallback } from "react";
 import { motion, AnimatePresence } from "motion/react";
 import { cn } from "@/lib/utils";
 
@@ -13,22 +13,23 @@ interface SkillItem {
   colorClass: string;
 }
 
+const CATEGORIES: { id: SkillCategory; label: string; count: number }[] = [
+  { id: "software", label: "软件", count: 13 },
+  { id: "realworld", label: "现实技能", count: 4 },
+  { id: "others", label: "其它技能", count: 2 },
+];
+
 export function SkillsSection() {
   const [activeTab, setActiveTab] = useState<SkillCategory>("software");
 
   const row1Ref = useRef<HTMLDivElement>(null);
   const row2Ref = useRef<HTMLDivElement>(null);
   const isSyncingRef = useRef(false);
-
-  // 左右两侧渐进模糊指示器状态
-  const [canScrollLeft, setCanScrollLeft] = useState(false);
-  const [canScrollRight, setCanScrollRight] = useState(false);
-
-  const categories: { id: SkillCategory; label: string; count: number }[] = [
-    { id: "software", label: "软件", count: 13 },
-    { id: "realworld", label: "现实技能", count: 4 },
-    { id: "others", label: "其它技能", count: 2 },
-  ];
+  const tabRefs = useRef<Record<SkillCategory, HTMLButtonElement | null>>({
+    software: null,
+    realworld: null,
+    others: null,
+  });
 
   /**
    * 手绘指示箭头同色系蓝色调色板 (#3b82f6)
@@ -74,7 +75,7 @@ export function SkillsSection() {
       },
       {
         id: "lr",
-        name: "LightRoom",
+        name: "Lightroom",
         colorClass: bluePalette.skySoft,
       },
       {
@@ -94,7 +95,7 @@ export function SkillsSection() {
       },
       {
         id: "agents",
-        name: "各类 Agent 的使用（Opencode、Antigravity、Codex...）",
+        name: "各类 Agent 的使用（OpenCode、Antigravity、Codex...）",
         colorClass: bluePalette.arrowBlue,
       },
       {
@@ -169,37 +170,48 @@ export function SkillsSection() {
   const row1 = isMultiRow ? currentSkills.slice(0, half) : currentSkills;
   const row2 = isMultiRow ? currentSkills.slice(half) : [];
 
-  // 检测滚动边界以驱动渐进模糊显隐
-  const checkScrollBounds = () => {
-    const el = row1Ref.current;
-    if (!el) {
-      setCanScrollLeft(false);
-      setCanScrollRight(false);
-      return;
-    }
-    const hasScroll = el.scrollWidth > el.clientWidth + 2;
-    if (!hasScroll) {
-      setCanScrollLeft(false);
-      setCanScrollRight(false);
-      return;
-    }
-    setCanScrollLeft(el.scrollLeft > 6);
-    setCanScrollRight(el.scrollLeft + el.clientWidth < el.scrollWidth - 6);
-  };
-
-  // 切换分类或窗口 resize 时重新检测滚动边界
+  // 切换分类时重置滚动位置；在不支持 scroll-driven animations 时使用 IntersectionObserver 驱动渐隐遮罩
   useEffect(() => {
-    if (row1Ref.current) {
-      row1Ref.current.scrollLeft = 0;
+    const rows = [row1Ref.current, row2Ref.current].filter(
+      (el): el is HTMLDivElement => el !== null
+    );
+    for (const el of rows) {
+      el.scrollLeft = 0;
+      el.classList.remove("more-start", "more-end");
     }
-    if (row2Ref.current) {
-      row2Ref.current.scrollLeft = 0;
+
+    if (typeof CSS !== "undefined" && CSS.supports("animation-timeline", "scroll()")) {
+      return;
     }
-    const timer = setTimeout(checkScrollBounds, 60);
-    window.addEventListener("resize", checkScrollBounds);
+
+    const observers: IntersectionObserver[] = [];
+    for (const scroller of rows) {
+      const first = scroller.firstElementChild;
+      const last = scroller.lastElementChild;
+      if (!first || !last) continue;
+
+      const observer = new IntersectionObserver(
+        (entries) => {
+          for (const { target, intersectionRatio } of entries) {
+            if (target === first) {
+              scroller.classList.toggle("more-start", intersectionRatio < 1);
+            }
+            if (target === last) {
+              scroller.classList.toggle("more-end", intersectionRatio < 1);
+            }
+          }
+        },
+        { root: scroller, threshold: 1, rootMargin: "1px" }
+      );
+      observer.observe(first);
+      observer.observe(last);
+      observers.push(observer);
+    }
+
     return () => {
-      clearTimeout(timer);
-      window.removeEventListener("resize", checkScrollBounds);
+      for (const observer of observers) {
+        observer.disconnect();
+      }
     };
   }, [activeTab]);
 
@@ -212,23 +224,44 @@ export function SkillsSection() {
     if (from && to) {
       to.scrollLeft = from.scrollLeft;
     }
-    checkScrollBounds();
     requestAnimationFrame(() => {
       isSyncingRef.current = false;
     });
   };
 
+  const handleTabKeyDown = useCallback(
+    (e: React.KeyboardEvent<HTMLButtonElement>, idx: number) => {
+      let nextIndex: number | null = null;
+      if (e.key === "ArrowRight") {
+        nextIndex = (idx + 1) % CATEGORIES.length;
+      } else if (e.key === "ArrowLeft") {
+        nextIndex = (idx - 1 + CATEGORIES.length) % CATEGORIES.length;
+      } else if (e.key === "Home") {
+        nextIndex = 0;
+      } else if (e.key === "End") {
+        nextIndex = CATEGORIES.length - 1;
+      }
+      if (nextIndex !== null) {
+        e.preventDefault();
+        const nextCat = CATEGORIES[nextIndex].id;
+        setActiveTab(nextCat);
+        tabRefs.current[nextCat]?.focus();
+      }
+    },
+    []
+  );
+
   const renderCapsule = (skill: SkillItem) => (
     <span
       key={skill.id}
       className={cn(
-        "inline-flex w-auto items-center gap-1.5 px-3.5 py-1.5 rounded-full border text-xs sm:text-[13px] font-medium leading-none select-none transition-all duration-150 shadow-2xs shrink-0 whitespace-nowrap active:scale-95 cursor-default",
+        "inline-flex w-auto items-center gap-1.5 px-3.5 py-1.5 rounded-full border text-xs sm:text-[0.8125rem] font-medium leading-none select-none transition-all duration-150 shadow-2xs shrink-0 whitespace-nowrap active:scale-95 cursor-default",
         skill.colorClass
       )}
     >
       <span>{skill.name}</span>
       {skill.badge && (
-        <span className="text-[10px] font-mono px-1.5 py-0.5 rounded-full bg-blue-500/15 text-blue-700 dark:bg-blue-400/20 dark:text-blue-300 leading-none">
+        <span className="text-[0.625rem] font-mono px-1.5 py-0.5 rounded-full bg-blue-500/15 text-blue-700 dark:bg-blue-400/20 dark:text-blue-300 leading-none">
           {skill.badge}
         </span>
       )}
@@ -239,25 +272,37 @@ export function SkillsSection() {
     <section id="skills" className="w-full space-y-4 pt-2">
       {/* 标题 */}
       <div>
-        <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-neutral-900 dark:text-neutral-100">
+        <h2 className="text-xl leading-tight font-bold tracking-tight text-balance text-neutral-900 dark:text-neutral-100">
           技能
         </h2>
       </div>
 
-      {/* 分类切换连体胶囊导航 */}
-      <div className="inline-flex items-center p-1 rounded-full bg-neutral-100 dark:bg-neutral-800/90 border border-neutral-200/80 dark:border-neutral-700/80 shrink-0 select-none">
-        {categories.map((cat) => {
+      {/* 分类切换连体胶囊 Tablist */}
+      <div
+        role="tablist"
+        aria-label="技能分类"
+        className="inline-flex items-center p-1 rounded-full bg-neutral-100 dark-surface-1 border border-neutral-200/80 dark:border-neutral-700/80 shrink-0 select-none"
+      >
+        {CATEGORIES.map((cat, idx) => {
           const isActive = activeTab === cat.id;
           return (
             <button
               key={cat.id}
+              ref={(el) => {
+                tabRefs.current[cat.id] = el;
+              }}
+              id={`skills-tab-${cat.id}`}
               type="button"
+              role="tab"
+              aria-selected={isActive}
+              tabIndex={isActive ? 0 : -1}
+              onKeyDown={(e) => handleTabKeyDown(e, idx)}
               onClick={() => setActiveTab(cat.id)}
               className={cn(
-                "relative rounded-full text-xs font-sans whitespace-nowrap transition-colors cursor-pointer select-none z-10 flex items-center gap-1.5",
+                "relative rounded-full px-3.5 py-1.5 text-xs font-sans whitespace-nowrap transition-colors cursor-pointer select-none z-10 flex items-center gap-1.5 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-blue-600 dark:focus-visible:outline-blue-400",
                 isActive
-                  ? "px-4 py-1.5 font-semibold text-white dark:text-neutral-900"
-                  : "px-3 py-1.5 font-medium text-neutral-600 dark:text-neutral-400 hover:text-black dark:hover:text-white"
+                  ? "font-semibold text-white dark:text-neutral-900"
+                  : "font-medium text-neutral-600 dark:text-neutral-400 hover:text-black dark:hover:text-white"
               )}
             >
               {isActive && (
@@ -270,8 +315,8 @@ export function SkillsSection() {
               <span>{cat.label}</span>
               <span
                 className={cn(
-                  "text-[10px] tabular-nums font-mono",
-                  isActive ? "opacity-90" : "opacity-60"
+                  "text-[0.625rem] tabular-nums font-mono",
+                  isActive ? "opacity-90" : "opacity-75"
                 )}
               >
                 ({cat.count})
@@ -281,14 +326,12 @@ export function SkillsSection() {
         })}
       </div>
 
-      {/* 
-        技能胶囊排布：
-        1. 胶囊宽度自然贴合文本
-        2. 统一手绘指示箭头同色系蓝色 (#3b82f6)
-        3. 彻底隐藏内部滚动条 (no-scrollbar)
-        4. 滚动容器左右两侧具有渐进式毛玻璃模糊渐隐遮罩
-      */}
-      <div className="pt-1">
+      {/* 技能胶囊 Tabpanel */}
+      <div
+        role="tabpanel"
+        aria-labelledby={`skills-tab-${activeTab}`}
+        className="pt-1"
+      >
         <AnimatePresence mode="wait">
           <motion.div
             key={activeTab}
@@ -298,48 +341,25 @@ export function SkillsSection() {
             transition={{ duration: 0.18 }}
           >
             {isMultiRow ? (
-              <div className="relative w-full overflow-hidden">
-                {/* 滚动容器左侧渐进模糊遮罩 */}
+              <div className="flex flex-col gap-2.5 py-1">
+                {/* 第一排 */}
                 <div
-                  className={cn(
-                    "pointer-events-none absolute left-0 top-0 bottom-0 w-8 sm:w-12 z-20 transition-opacity duration-300",
-                    "bg-gradient-to-r from-[var(--bg-page)] via-[var(--bg-page)]/80 to-transparent backdrop-blur-[1px]",
-                    canScrollLeft ? "opacity-100" : "opacity-0"
-                  )}
-                  aria-hidden="true"
-                />
-
-                {/* 滚动容器右侧渐进模糊遮罩 */}
-                <div
-                  className={cn(
-                    "pointer-events-none absolute right-0 top-0 bottom-0 w-8 sm:w-12 z-20 transition-opacity duration-300",
-                    "bg-gradient-to-l from-[var(--bg-page)] via-[var(--bg-page)]/80 to-transparent backdrop-blur-[1px]",
-                    canScrollRight ? "opacity-100" : "opacity-0"
-                  )}
-                  aria-hidden="true"
-                />
-
-                {/* 双排同步滚动容器 */}
-                <div className="flex flex-col gap-2.5 py-1">
-                  {/* 第一排 */}
-                  <div
-                    ref={row1Ref}
-                    onScroll={() => handleScroll("row1")}
-                    className="flex flex-nowrap items-center gap-2.5 overflow-x-auto no-scrollbar py-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-                  >
-                    {row1.map((skill) => renderCapsule(skill))}
-                  </div>
-                  {/* 第二排 */}
-                  {row2.length > 0 && (
-                    <div
-                      ref={row2Ref}
-                      onScroll={() => handleScroll("row2")}
-                      className="flex flex-nowrap items-center gap-2.5 overflow-x-auto no-scrollbar py-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-                    >
-                      {row2.map((skill) => renderCapsule(skill))}
-                    </div>
-                  )}
+                  ref={row1Ref}
+                  onScroll={() => handleScroll("row1")}
+                  className="flex flex-nowrap items-center gap-2.5 overflow-x-auto no-scrollbar scroll-fade-x py-0.5"
+                >
+                  {row1.map((skill) => renderCapsule(skill))}
                 </div>
+                {/* 第二排 */}
+                {row2.length > 0 && (
+                  <div
+                    ref={row2Ref}
+                    onScroll={() => handleScroll("row2")}
+                    className="flex flex-nowrap items-center gap-2.5 overflow-x-auto no-scrollbar scroll-fade-x py-0.5"
+                  >
+                    {row2.map((skill) => renderCapsule(skill))}
+                  </div>
+                )}
               </div>
             ) : (
               <div className="flex flex-wrap items-center gap-2.5 py-1">

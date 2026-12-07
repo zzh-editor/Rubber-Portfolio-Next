@@ -14,9 +14,10 @@ export function InteractiveDayNightWindow() {
 
     let isIntersecting = false;
     let isGalleryOpen = false;
+    const motionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
 
     const updatePlayback = () => {
-      if (isIntersecting && !isGalleryOpen && !document.hidden) {
+      if (isIntersecting && !isGalleryOpen && !document.hidden && !motionQuery.matches) {
         video.play().catch(() => {});
       } else {
         video.pause();
@@ -44,11 +45,13 @@ export function InteractiveDayNightWindow() {
 
     window.addEventListener("gallery-visibility-change", handleGalleryChange);
     document.addEventListener("visibilitychange", handleVisibilityChange);
+    motionQuery.addEventListener("change", updatePlayback);
 
     return () => {
       observer.disconnect();
       window.removeEventListener("gallery-visibility-change", handleGalleryChange);
       document.removeEventListener("visibilitychange", handleVisibilityChange);
+      motionQuery.removeEventListener("change", updatePlayback);
     };
   }, []);
 
@@ -65,10 +68,13 @@ export function InteractiveDayNightWindow() {
       <div className="relative w-full aspect-[16/9.5] sm:aspect-[16/9.2] video-container-alpha-mask">
         <video
           ref={videoRef}
+          width={1920}
+          height={1080}
+          poster="/images/hero-poster.webp"
+          aria-hidden="true"
           playsInline
           loop
           muted
-          autoPlay
           preload="metadata"
           className="w-full h-full object-cover pointer-events-none"
         >

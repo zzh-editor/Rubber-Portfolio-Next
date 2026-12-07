@@ -72,7 +72,7 @@ const detailedExperiences: WorkExperienceDetail[] = [
         items: [
           "基于 Agent 以及结合公司实际的视频需求、品牌调性开发并调优各项 Skill。以 Video-Transcribe + SRT Enhancer Skill 为例，其自动转录+术语修复为一条一到两小时的录播课程或者英文的线下讲座缩短了 70% 以上的工作量。",
           "基于 HyperFrames+OpenCode 开发 Video-Edit Skill，结合上述字幕转录技能，为直播切片、课程切片、口播执行字幕的自动对轨和动画图表、B-Roll 画面生成的同时，把每一条视频的 Token 开销压缩到 0.05 美元一条（以 ChatGPT 6.1 Luna 为例）。",
-          "开发 Media-Downloader Skill，实现主流流媒体网站的资源爬虫以及行业常用站点的资源爬虫（比如 Artstation、The Rookies 等），从而提高资源从检索到下载效率以及解决下载实效问题。",
+          "开发 Media-Downloader Skill，实现主流流媒体网站的资源爬虫以及行业常用站点的资源爬虫（比如 ArtStation、The Rookies 等），从而提高资源从检索到下载效率以及解决下载实效问题。",
         ],
       },
     ],
@@ -186,7 +186,7 @@ export function ExperienceScaffoldSection() {
     const iconElement = exp.favicon ? (
       <Image
         src={exp.favicon}
-        alt={exp.company}
+        alt=""
         width={20}
         height={20}
         className="size-5 object-contain"
@@ -194,46 +194,30 @@ export function ExperienceScaffoldSection() {
       />
     ) : undefined;
 
-    // 渲染标题：若有官网外链则带跳转小箭头，阻止事件冒泡保证展开手感
-    const titleElement = exp.url ? (
-      <span className="inline-flex items-center gap-1 group/link">
-        <a
-          href={exp.url}
-          target="_blank"
-          rel="noopener noreferrer"
-          onClick={(e) => e.stopPropagation()}
-          className="hover:underline underline-offset-4 decoration-neutral-400 dark:decoration-neutral-500 text-neutral-900 dark:text-neutral-100 font-semibold"
-        >
-          {exp.company}
-        </a>
-        <ArrowUpRight className="size-3.5 text-neutral-400 group-hover/link:text-neutral-700 dark:group-hover/link:text-neutral-200" />
-      </span>
-    ) : (
-      <span>{exp.company}</span>
-    );
-
-    // 渲染时间：若包含“至今”则以统一色值 #3b82f6 蓝色轻柔辉光高亮，不带外围线框
+    // 渲染时间：若包含“至今”则以亮色 blue-600 / 暗色 #3b82f6 蓝色轻柔辉光高亮，不带外围线框
     const periodElement = exp.period.includes("至今") ? (
-      <span className="font-mono">
+      <span className="font-mono tabular-nums">
         <span>{exp.period.replace("至今", "")}</span>
-        <span className="text-[#3b82f6] font-semibold drop-shadow-[0_0_8px_rgba(59,130,246,0.65)]">
+        <span className="text-blue-600 dark:text-[#3b82f6] font-semibold drop-shadow-[0_0_8px_rgba(37,99,235,0.45)] dark:drop-shadow-[0_0_8px_rgba(59,130,246,0.65)]">
           至今
         </span>
       </span>
     ) : (
-      <span className="font-mono">{exp.period}</span>
+      <span className="font-mono tabular-nums">{exp.period}</span>
     );
 
     return {
       id: exp.id,
-      title: titleElement,
+      title: exp.company,
+      href: exp.url,
+      hrefLabel: exp.company,
       subtitle: exp.role,
       period: periodElement,
       icon: iconElement,
       description: (
         <div className="space-y-4 pt-2">
           {/* 公司业务背景描述 */}
-          <p className="text-xs sm:text-[13.5px] leading-relaxed text-neutral-600 dark:text-neutral-400">
+          <p className="text-sm leading-relaxed text-pretty text-neutral-600 dark:text-neutral-400">
             {exp.description}
           </p>
 
@@ -243,7 +227,7 @@ export function ExperienceScaffoldSection() {
               {exp.tags.map((tag) => (
                 <span
                   key={tag}
-                  className="text-[11px] font-mono px-2 py-0.5 rounded-md bg-neutral-100 dark:bg-neutral-800 text-neutral-600 dark:text-neutral-300 border border-neutral-200/70 dark:border-neutral-700/60"
+                  className="text-xs font-mono px-2 py-0.5 rounded-md bg-neutral-100 dark:bg-neutral-800 text-neutral-700 dark:text-neutral-300 border border-neutral-200/70 dark:border-neutral-700/60"
                 >
                   #{tag}
                 </span>
@@ -256,14 +240,14 @@ export function ExperienceScaffoldSection() {
             <div className="space-y-3.5 pt-1">
               {exp.highlights.map((hl, hIdx) => (
                 <div key={hIdx} className="space-y-1.5">
-                  <h4 className="text-xs sm:text-[13px] font-semibold text-neutral-800 dark:text-neutral-200">
+                  <h4 className="text-sm font-semibold text-neutral-800 dark:text-neutral-200">
                     {hl.label}
                   </h4>
                   <ul className="space-y-1.5 pl-1">
                     {hl.items.map((item, itemIdx) => (
-                      <li key={itemIdx} className="flex items-start gap-2 text-xs sm:text-[13px]">
-                        <span className="text-neutral-400 select-none mt-0.5 shrink-0 leading-none">•</span>
-                        <span className="leading-relaxed">{item}</span>
+                      <li key={itemIdx} className="flex items-start gap-2 text-sm leading-relaxed text-pretty">
+                        <span className="text-neutral-500 dark:text-neutral-400 select-none shrink-0" aria-hidden="true">•</span>
+                        <span>{item}</span>
                       </li>
                     ))}
                   </ul>
@@ -277,10 +261,10 @@ export function ExperienceScaffoldSection() {
                           href={repo.url}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 border border-neutral-200/90 dark:border-neutral-800 text-[11px] sm:text-xs font-medium hover:bg-neutral-50 dark:hover:bg-neutral-800/80 transition-all cursor-pointer shadow-2xs active:scale-95 shrink-0 group whitespace-nowrap"
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-white dark-surface-2 text-neutral-900 dark:text-neutral-100 border border-neutral-200/90 dark:border-neutral-800 text-xs font-medium hover:bg-neutral-50 dark:hover:brightness-110 transition-all cursor-pointer shadow-2xs active:scale-95 shrink-0 group whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 dark:focus-visible:outline-blue-400"
                         >
                           <span>{repo.name}</span>
-                          <ArrowUpRight className="size-2.5 text-neutral-400 group-hover:text-neutral-700 dark:group-hover:text-neutral-200 transition-colors shrink-0" strokeWidth={2.2} />
+                          <ArrowUpRight className="size-2.5 text-neutral-500 dark:text-neutral-400 group-hover:text-neutral-800 dark:group-hover:text-neutral-200 transition-colors shrink-0" strokeWidth={2.2} aria-hidden="true" />
                         </a>
                       ))}
                     </div>
@@ -294,9 +278,9 @@ export function ExperienceScaffoldSection() {
           {exp.earlyItems && exp.earlyItems.length > 0 && (
             <ul className="space-y-1.5 pl-1 pt-1">
               {exp.earlyItems.map((eItem, eIdx) => (
-                <li key={eIdx} className="flex items-start gap-2 text-xs sm:text-[13px]">
-                  <span className="text-neutral-400 select-none mt-0.5 shrink-0 leading-none">•</span>
-                  <span className="leading-relaxed">{eItem}</span>
+                <li key={eIdx} className="flex items-start gap-2 text-sm leading-relaxed text-pretty">
+                  <span className="text-neutral-500 dark:text-neutral-400 select-none shrink-0" aria-hidden="true">•</span>
+                  <span>{eItem}</span>
                 </li>
               ))}
             </ul>
@@ -306,9 +290,9 @@ export function ExperienceScaffoldSection() {
           {exp.achievements && exp.achievements.length > 0 && (
             <div className="pt-2 border-t border-neutral-100 dark:border-neutral-800 space-y-1.5">
               {exp.achievements.map((ach, aIdx) => (
-                <div key={aIdx} className="flex items-start gap-2 text-xs sm:text-[13px] text-neutral-700 dark:text-neutral-300 font-medium">
-                  <span className="text-amber-500 font-bold select-none mt-0.5 shrink-0 leading-none">•</span>
-                  <span className="leading-relaxed">{ach}</span>
+                <div key={aIdx} className="flex items-start gap-2 text-sm leading-relaxed text-neutral-700 dark:text-neutral-300 font-medium">
+                  <span className="text-amber-500 font-bold select-none shrink-0" aria-hidden="true">•</span>
+                  <span>{ach}</span>
                 </div>
               ))}
             </div>
@@ -325,7 +309,7 @@ export function ExperienceScaffoldSection() {
                     })
                   );
                 }}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 border border-neutral-200/90 dark:border-neutral-800 text-xs font-medium hover:bg-neutral-50 dark:hover:bg-neutral-800/80 transition-all cursor-pointer shadow-2xs active:scale-95"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white dark-surface-2 text-neutral-900 dark:text-neutral-100 border border-neutral-200/90 dark:border-neutral-800 text-xs font-medium hover:bg-neutral-50 dark:hover:brightness-110 transition-all cursor-pointer shadow-2xs active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 dark:focus-visible:outline-blue-400"
               >
                 <span>👀 看看照片</span>
               </button>
@@ -340,7 +324,7 @@ export function ExperienceScaffoldSection() {
     <section id="work" className="w-full space-y-4 pt-2">
       {/* 标题 */}
       <div>
-        <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-neutral-900 dark:text-neutral-100">
+        <h2 className="text-xl leading-tight font-bold tracking-tight text-balance text-neutral-900 dark:text-neutral-100">
           工作
         </h2>
       </div>
