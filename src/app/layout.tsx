@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import "@fontsource-variable/noto-sans-sc";
 import "./globals.css";
 import { ThemeProvider } from "@/components/ThemeProvider";
+import { THEME_INIT_SCRIPT } from "@/lib/theme";
 
 export const metadata: Metadata = {
   title: "张壮浩",
@@ -28,6 +29,9 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="zh-CN" suppressHydrationWarning>
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
+      </head>
       <body className="min-h-screen flex flex-col antialiased bg-white dark:bg-[#0C0C0C] text-neutral-900 dark:text-neutral-100 transition-colors duration-300 font-sans">
         <ThemeProvider>
           {children}

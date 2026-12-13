@@ -87,7 +87,7 @@ dialog::backdrop {
   overscroll-behavior: contain;
 }
 
-/* beUI View Transition CSS for Circle-Blur Theme Switch */
+/* View Transition 主题圆形揭示 */
 ::view-transition-old(root),
 ::view-transition-new(root) {
   animation: none;
@@ -95,22 +95,15 @@ dialog::backdrop {
 }
 
 html[data-beui-vt="circle-blur"]::view-transition-old(root) {
+  z-index: 0;
   animation: none;
   mix-blend-mode: normal;
 }
 
 html[data-beui-vt="circle-blur"]::view-transition-new(root) {
+  z-index: 1;
+  animation: none;
   mix-blend-mode: normal;
-  animation: beui-circle-blur-reveal 700ms cubic-bezier(0.4, 0, 0.2, 1);
-}
-
-@keyframes beui-circle-blur-reveal {
-  from {
-    clip-path: circle(0% at var(--beui-vt-origin, 50% 50%));
-  }
-  to {
-    clip-path: circle(150% at var(--beui-vt-origin, 50% 50%));
-  }
 }
 
 /* Container alpha gradient mask: true Gaussian-blurred rounded rectangle with zero boundary lines */
@@ -123,30 +116,41 @@ html[data-beui-vt="circle-blur"]::view-transition-new(root) {
   mask-repeat: no-repeat;
 }
 
-/* Film Strip Infinite Right-to-Left Marquee */
-@keyframes film-strip-marquee {
-  0% {
-    transform: translateX(0%);
+/* beUI Marquee 无限无缝位移关键帧 */
+@keyframes marquee {
+  from {
+    transform: translateX(0);
   }
-  100% {
-    transform: translateX(-33.333333%);
+  to {
+    transform: translateX(calc(-100% - var(--gap, 1rem)));
+  }
+}
+
+@keyframes marquee-vertical {
+  from {
+    transform: translateY(0);
+  }
+  to {
+    transform: translateY(calc(-100% - var(--gap, 1rem)));
   }
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .animate-film-strip-marquee {
-    animation: film-strip-marquee 40s linear infinite;
+  .animate-marquee {
+    animation: marquee 30s linear infinite;
     will-change: transform;
+  }
+  .animate-marquee-vertical {
+    animation: marquee-vertical 30s linear infinite;
+    will-change: transform;
+  }
+  [data-marquee][data-pause-on-hover="true"]:hover [data-marquee-track],
+  [data-marquee][data-paused="true"] [data-marquee-track] {
+    animation-play-state: paused;
   }
 }
 
-/* 鼠标悬停任意胶片卡片或轨道时立即停止滚动 */
-.film-strip-chassis:hover .animate-film-strip-marquee,
-.animate-film-strip-marquee:hover {
-  animation-play-state: paused !important;
-}
-
-/* 横向滚动渐隐边缘提示（Scroll-Driven Animations + IntersectionObserver 降级） */
+/* 横向滚动渐隐边缘提示（多节点平滑 scrim + Scroll-Driven Animations / IntersectionObserver 降级） */
 @property --fade-start {
   syntax: "<length>";
   inherits: false;
@@ -160,22 +164,23 @@ html[data-beui-vt="circle-blur"]::view-transition-new(root) {
 }
 
 .scroll-fade-x {
-  --fade-size: 2.5rem;
+  --fade-size: 1.75rem;
   scroll-padding-inline: var(--fade-size);
-  -webkit-mask-image: linear-gradient(
+  --fade-mask: linear-gradient(
     to right,
-    transparent 0,
-    black var(--fade-start),
-    black calc(100% - var(--fade-end)),
+    transparent 0px,
+    rgb(0 0 0 / 0.14) calc(var(--fade-start) * 0.22),
+    rgb(0 0 0 / 0.48) calc(var(--fade-start) * 0.52),
+    rgb(0 0 0 / 0.84) calc(var(--fade-start) * 0.8),
+    #000 var(--fade-start),
+    #000 calc(100% - var(--fade-end)),
+    rgb(0 0 0 / 0.84) calc(100% - var(--fade-end) * 0.8),
+    rgb(0 0 0 / 0.48) calc(100% - var(--fade-end) * 0.52),
+    rgb(0 0 0 / 0.14) calc(100% - var(--fade-end) * 0.22),
     transparent 100%
   );
-  mask-image: linear-gradient(
-    to right,
-    transparent 0,
-    black var(--fade-start),
-    black calc(100% - var(--fade-end)),
-    transparent 100%
-  );
+  -webkit-mask-image: var(--fade-mask);
+  mask-image: var(--fade-mask);
 }
 
 @supports (animation-timeline: scroll()) {

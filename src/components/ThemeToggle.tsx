@@ -1,9 +1,9 @@
 "use client";
 
 import React, { useSyncExternalStore } from "react";
-import { useTheme } from "next-themes";
 import { Sun, Moon } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
+import { useTheme } from "@/components/ThemeProvider";
 import { cn } from "@/lib/utils";
 
 const emptySubscribe = () => () => {};
@@ -44,16 +44,38 @@ export function ThemeToggle({ className }: { className?: string }) {
     const rect = e.currentTarget.getBoundingClientRect();
     const x = rect.left + rect.width / 2;
     const y = rect.top + rect.height / 2;
+    const endRadius = Math.hypot(
+      Math.max(x, window.innerWidth - x),
+      Math.max(y, window.innerHeight - y)
+    );
 
-    document.documentElement.style.setProperty("--beui-vt-origin", `${x}px ${y}px`);
-    document.documentElement.dataset.beuiVt = "circle-blur";
+    const root = document.documentElement;
+    root.dataset.beuiVt = "circle-blur";
 
     const transition = document.startViewTransition(() => {
       setTheme(nextTheme);
     });
 
+    transition.ready
+      .then(() => {
+        root.animate(
+          {
+            clipPath: [
+              `circle(0px at ${x}px ${y}px)`,
+              `circle(${endRadius}px at ${x}px ${y}px)`,
+            ],
+          },
+          {
+            duration: 650,
+            easing: "cubic-bezier(0.4, 0, 0.2, 1)",
+            pseudoElement: "::view-transition-new(root)",
+          }
+        );
+      })
+      .catch(() => undefined);
+
     transition.finished.finally(() => {
-      delete document.documentElement.dataset.beuiVt;
+      delete root.dataset.beuiVt;
     });
   };
 

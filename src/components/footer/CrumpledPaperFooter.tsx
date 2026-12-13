@@ -6,6 +6,8 @@ import Image from "next/image";
 import { motion, useReducedMotion } from "motion/react";
 import { Download } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { useSound } from "@/lib/sound";
+import { paperUnfoldSound, paperCrumpleSound } from "@/lib/sounds/paper";
 
 const CrumpledBall3DCanvas = dynamic(
   () => import("@/components/ui/crumpled-ball-3d").then((m) => m.CrumpledBall3DCanvas),
@@ -60,6 +62,10 @@ export function CrumpledPaperFooter() {
   const pressedOutsideRef = useRef(false);
   const contactTitleId = useId();
 
+  const playUnfold = useSound(paperUnfoldSound);
+  const playCrumple = useSound(paperCrumpleSound);
+  const prevOpenRef = useRef(false);
+
   // 使用 IntersectionObserver 检测底部技能/开源板块，替代 scroll + getBoundingClientRect()
   useEffect(() => {
     const targetEl =
@@ -95,6 +101,14 @@ export function CrumpledPaperFooter() {
       dialog.close();
     }
   }, [isOpen]);
+
+  // 仅在联系卡片收起（揉搓成团）时触发揉纸音效；展开音效由点击手势直接触发
+  useEffect(() => {
+    if (prevOpenRef.current && !isOpen) {
+      playCrumple();
+    }
+    prevOpenRef.current = isOpen;
+  }, [isOpen, playCrumple]);
 
   // 微信复制交互
   const handleCopyWeChat = async (val?: string) => {
@@ -151,7 +165,10 @@ export function CrumpledPaperFooter() {
         {/* 逼真 3D 纸团按钮 */}
         <button
           type="button"
-          onClick={() => setIsOpen(true)}
+          onClick={() => {
+            playUnfold();
+            setIsOpen(true);
+          }}
           aria-label="展开联系方式与个人信息"
           className={cn(
             "relative size-20 sm:size-24 rounded-full cursor-pointer transition-all duration-300",

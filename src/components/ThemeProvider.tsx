@@ -1,31 +1,105 @@
 "use client";
 
 import * as React from "react";
-import { ThemeProvider as NextThemesProvider } from "next-themes";
+import { flushSync } from "react-dom";
+import { getDeviceTimeTheme, type ThemeMode } from "@/lib/theme";
 
-// 拦截 next-themes 在 React 19 / Next.js 16 下注入内联防闪烁 script 触发的开发期误报
-if (typeof window !== "undefined" && process.env.NODE_ENV === "development") {
-  const originalError = console.error;
-  console.error = (...args: unknown[]) => {
-    if (
-      typeof args[0] === "string" &&
-      args[0].includes("Encountered a script tag while rendering React component")
-    ) {
-      return;
-    }
-    originalError.apply(console, args);
-  };
+interface ThemeContextValue {
+  theme: ThemeMode;
+  resolvedTheme: ThemeMode;
+  setTheme: (next: ThemeMode) => void;
+}
+
+const ThemeContext = React.createContext<ThemeContextValue | undefined>(undefined);
+
+function withoutTransitions(fn: () => void) {
+  const style = document.createElement("style");
+  style.appendChild(
+    document.createTextNode(
+      "*,*::before,*::after{-webkit-transition:none!important;transition:none!important}"
+    )
+  );
+  document.head.appendChild(style);
+  fn();
+  void window.getComputedStyle(document.body).opacity;
+  window.setTimeout(() => {
+    style.remove();
+  }, 1);
+}
+
+function applyThemeToDom(mode: ThemeMode) {
+  const root = document.documentElement;
+  root.classList.remove("light", "dark");
+  root.classList.add(mode);
+  root.style.colorScheme = mode;
+}
+
+function getInitialTheme(): ThemeMode {
+  if (typeof document === "undefined") {
+    return "light";
+  }
+  const { classList } = document.documentElement;
+  if (classList.contains("dark")) return "dark";
+  if (classList.contains("light")) return "light";
+  return getDeviceTimeTheme();
 }
 
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
-  return (
-    <NextThemesProvider
-      attribute="class"
-      defaultTheme="light"
-      enableSystem={false}
-      disableTransitionOnChange
-    >
-      {children}
-    </NextThemesProvider>
+  const [theme, setThemeState] = React.useState<ThemeMode>(getInitialTheme);
+  const lastAutoThemeRef = React.useRef<ThemeMode | null>(null);
+
+  const setTheme = React.useCallback((next: ThemeMode) => {
+    withoutTransitions(() => {
+      applyThemeToDom(next);
+      flushSync(() => {
+        setThemeState(next);
+      });
+    });
+  }, []);
+
+  React.useEffect(() => {
+    lastAutoThemeRef.current = getDeviceTimeTheme();
+
+    const syncAtScheduleBoundary = () => {
+      const autoNow = getDeviceTimeTheme();
+      if (lastAutoThemeRef.current !== null && autoNow !== lastAutoThemeRef.current) {
+        lastAutoThemeRef.current = autoNow;
+        applyThemeToDom(autoNow);
+        setThemeState(autoNow);
+      }
+    };
+
+    const intervalId = window.setInterval(syncAtScheduleBoundary, 15000);
+    window.addEventListener("focus", syncAtScheduleBoundary);
+    document.addEventListener("visibilitychange", syncAtScheduleBoundary);
+
+    return () => {
+      window.clearInterval(intervalId);
+      window.removeEventListener("focus", syncAtScheduleBoundary);
+      document.removeEventListener("visibilitychange", syncAtScheduleBoundary);
+    };
+  }, []);
+
+  const value = React.useMemo<ThemeContextValue>(
+    () => ({
+      theme,
+      resolvedTheme: theme,
+      setTheme,
+    }),
+    [theme, setTheme]
   );
+
+  return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;
+}
+
+export function useTheme(): ThemeContextValue {
+  const ctx = React.useContext(ThemeContext);
+  if (!ctx) {
+    return {
+      theme: "light",
+      resolvedTheme: "light",
+      setTheme: () => {},
+    };
+  }
+  return ctx;
 }
