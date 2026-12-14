@@ -106,6 +106,7 @@ function useControllableAccordionValue({
 function BouncyAccordionRow({
   item,
   open,
+  hasAnyIcon,
   startsGroup,
   endsGroup,
   separatedFromPrevious,
@@ -119,6 +120,7 @@ function BouncyAccordionRow({
 }: {
   item: BouncyAccordionItem;
   open: boolean;
+  hasAnyIcon: boolean;
   startsGroup: boolean;
   endsGroup: boolean;
   separatedFromPrevious: boolean;
@@ -201,9 +203,14 @@ function BouncyAccordionRow({
               >
                 {item.icon}
               </span>
+            ) : hasAnyIcon ? (
+              <span
+                aria-hidden="true"
+                className={cn("size-6 shrink-0", classNames?.icon)}
+              />
             ) : null}
             <div className="min-w-0 flex-1">
-              <div className="flex flex-wrap items-center justify-between gap-2 mr-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-1 min-w-0">
                   <h3
                     className={cn(
@@ -240,11 +247,24 @@ function BouncyAccordionRow({
                     </a>
                   ) : null}
                 </div>
-                {item.period ? (
-                  <span className="text-xs font-mono tabular-nums text-neutral-600 dark:text-neutral-400 shrink-0">
-                    {item.period}
-                  </span>
-                ) : null}
+                <div className="flex items-center gap-2 shrink-0">
+                  {item.period ? (
+                    <span className="text-xs font-mono tabular-nums text-neutral-600 dark:text-neutral-400 shrink-0">
+                      {item.period}
+                    </span>
+                  ) : null}
+                  <motion.span
+                    aria-hidden="true"
+                    animate={{ rotate: open ? 180 : 0 }}
+                    transition={reduce ? { duration: 0 } : CHEVRON_TRANSITION}
+                    className={cn(
+                      "grid size-5 shrink-0 place-items-center text-neutral-500 dark:text-neutral-400",
+                      classNames?.chevron
+                    )}
+                  >
+                    <ChevronDown className="size-4" />
+                  </motion.span>
+                </div>
               </div>
               {item.subtitle ? (
                 <p className="text-[0.8125rem] text-neutral-600 dark:text-neutral-400 mt-0.5">
@@ -253,18 +273,6 @@ function BouncyAccordionRow({
               ) : null}
             </div>
           </div>
-
-          <motion.span
-            aria-hidden="true"
-            animate={{ rotate: open ? 180 : 0 }}
-            transition={reduce ? { duration: 0 } : CHEVRON_TRANSITION}
-            className={cn(
-              "grid size-6 shrink-0 place-items-center text-neutral-500 dark:text-neutral-400",
-              classNames?.chevron
-            )}
-          >
-            <ChevronDown className="size-4" />
-          </motion.span>
         </motion.div>
 
         <section
@@ -322,6 +330,7 @@ export function BouncyAccordion({
     onValueChange,
   });
   const activeIndex = items.findIndex((item) => item.id === activeValue);
+  const hasAnyIcon = items.some((item) => Boolean(item.icon));
   const [prevActiveValue, setPrevActiveValue] = useState(activeValue);
   const layoutTransition =
     activeValue === null || prevActiveValue !== null
@@ -362,6 +371,7 @@ export function BouncyAccordion({
             key={item.id}
             item={item}
             open={open}
+            hasAnyIcon={hasAnyIcon}
             startsGroup={startsGroup}
             endsGroup={endsGroup}
             separatedFromPrevious={separatedFromPrevious}

@@ -5,6 +5,12 @@ import { Sun, Moon } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
 import { useTheme } from "@/components/ThemeProvider";
 import { cn } from "@/lib/utils";
+import { useSound } from "@/lib/sound";
+import {
+  THEME_TRANSITION_MS,
+  nightToDaySound,
+  dayToNightSound,
+} from "@/lib/sounds/theme";
 
 const emptySubscribe = () => () => {};
 
@@ -19,6 +25,8 @@ function useMounted() {
 export function ThemeToggle({ className }: { className?: string }) {
   const { resolvedTheme, setTheme } = useTheme();
   const mounted = useMounted();
+  const playNightToDay = useSound(nightToDaySound);
+  const playDayToNight = useSound(dayToNightSound);
 
   if (!mounted) {
     return (
@@ -32,6 +40,11 @@ export function ThemeToggle({ className }: { className?: string }) {
 
   const handleToggle = (e: React.MouseEvent<HTMLButtonElement>) => {
     const nextTheme = isDark ? "light" : "dark";
+    if (nextTheme === "light") {
+      playNightToDay();
+    } else {
+      playDayToNight();
+    }
     const prefersReducedMotion =
       typeof window !== "undefined" &&
       window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -66,7 +79,7 @@ export function ThemeToggle({ className }: { className?: string }) {
             ],
           },
           {
-            duration: 650,
+            duration: THEME_TRANSITION_MS,
             easing: "cubic-bezier(0.4, 0, 0.2, 1)",
             pseudoElement: "::view-transition-new(root)",
           }

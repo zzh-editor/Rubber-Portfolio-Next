@@ -167,7 +167,7 @@ const detailedExperiences: WorkExperienceDetail[] = [
   },
   {
     id: "early-career",
-    company: "其它早期经历",
+    company: "其它经历",
     role: "自由摄影师 / 咖啡师 / 摄影助理",
     period: "2017 - 2022",
     description: "早期从事摄影、咖啡行业，完成从执行到管理的原始积累。",

@@ -156,6 +156,8 @@ export function DualFilmAccordion({
 
   // 当前在 beUI ImageViewer 中打开的照片 ID（null 为相册网格模式）
   const [activePhotoId, setActivePhotoId] = useState<string | null>(null);
+  // 从主页照片胶卷点击缩略图进入画廊后需要自动滚动定位的目标照片 ID
+  const [pendingScrollPhotoId, setPendingScrollPhotoId] = useState<string | null>(null);
 
   // 全屏相册或视频弹窗开启时全局事件通知（暂停背景首屏视频解码与 Three.js 动画循环，节省 GPU/CPU）
   useEffect(() => {
@@ -342,12 +344,64 @@ export function DualFilmAccordion({
     [viewerImages.length, handleUserActivity]
   );
 
-  // 从主页照片胶卷点击任意图片：进入总照片墙网格（Level 2）
-  const handleOpenGeneralGallery = () => {
-    setIsGalleryOpen(true);
-    handleSelectMainCategory("all");
-    setActivePhotoId(null);
-  };
+  // 从主页照片胶卷点击任意图片：进入总照片墙网格并定位到所点击的照片位置
+  const handleOpenGeneralGallery = useCallback(
+    (card?: FilmPhotoCard) => {
+      setIsGalleryOpen(true);
+      setMainCategory("all");
+      setTwsSubCategory("all");
+      setShowReturnHint(false);
+      setActivePhotoId(null);
+
+      let nextLimit = BATCH_SIZE;
+      let targetId: string | null = null;
+      if (card) {
+        targetId = `${card.projectId}-${card.photoIndex}`;
+        let flatIdx = 0;
+        let foundIdx = -1;
+        for (const proj of photoProjects) {
+          for (let i = 0; i < proj.photos.length; i++) {
+            if (proj.id === card.projectId && i === card.photoIndex) {
+              foundIdx = flatIdx;
+            }
+            flatIdx++;
+          }
+        }
+        if (foundIdx >= 0) {
+          nextLimit = Math.max(BATCH_SIZE, Math.min(flatIdx, foundIdx + 16));
+        }
+      }
+
+      setRenderLimit(nextLimit);
+      setPendingScrollPhotoId(targetId);
+      startTransition(() => {
+        setDeferredMainCategory("all");
+        setDeferredTwsSubCategory("all");
+      });
+    },
+    [startTransition]
+  );
+
+  // 打开画廊后在布局就绪时滚动定位到胶卷所点击的图片
+  useEffect(() => {
+    if (!isGalleryOpen || !pendingScrollPhotoId) return;
+    let cancelled = false;
+    const raf1 = requestAnimationFrame(() => {
+      if (cancelled) return;
+      const container = galleryScrollContainerRef.current;
+      const cardEl = container?.querySelector<HTMLElement>(
+        `[data-photo-id="${pendingScrollPhotoId}"]`
+      );
+      if (cardEl) {
+        cardEl.scrollIntoView({ block: "center", behavior: "instant" });
+        setPendingScrollPhotoId(null);
+      }
+    });
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(raf1);
+    };
+  }, [isGalleryOpen, pendingScrollPhotoId, visibleViewerImages]);
 
   // ImageViewer 内切换或关闭图片时，同步扩展网格分批上限并保证目标缩略图位于可视区
   const handleViewerValueChange = useCallback(
@@ -650,7 +704,7 @@ export function DualFilmAccordion({
                 <button
                   key={`photo-${card.projectId}-${card.photoIndex}`}
                   type="button"
-                  onClick={handleOpenGeneralGallery}
+                  onClick={() => handleOpenGeneralGallery(card)}
                   aria-label={`打开摄影画廊查看 ${card.projectTitle}`}
                   className="relative block h-28 w-38 sm:h-32 sm:w-44 shrink-0 overflow-hidden rounded-xs border-2 border-neutral-800 bg-neutral-950 group/frame transition-all duration-300 hover:border-neutral-400 hover:scale-[1.02] cursor-pointer text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-400"
                 >
