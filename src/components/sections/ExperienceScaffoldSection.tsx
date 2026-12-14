@@ -194,11 +194,11 @@ export function ExperienceScaffoldSection() {
       />
     ) : undefined;
 
-    // 渲染时间：若包含“至今”则以亮色 blue-600 / 暗色 #3b82f6 蓝色轻柔辉光高亮，不带外围线框
+    // 渲染时间：若包含“至今”则仅保留蓝色强调，不附加阴影辉光
     const periodElement = exp.period.includes("至今") ? (
       <span className="font-mono tabular-nums">
         <span>{exp.period.replace("至今", "")}</span>
-        <span className="text-blue-600 dark:text-[#3b82f6] font-semibold drop-shadow-[0_0_8px_rgba(37,99,235,0.45)] dark:drop-shadow-[0_0_8px_rgba(59,130,246,0.65)]">
+        <span className="text-blue-600 dark:text-[#3b82f6] font-semibold">
           至今
         </span>
       </span>
