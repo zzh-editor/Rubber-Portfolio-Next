@@ -880,7 +880,7 @@ export function ImageViewerContent({
             aria-hidden="true"
             onClick={() => select(null)}
             style={{ opacity: chromeOpacity }}
-            className="fixed inset-0 h-full w-full cursor-default bg-black/90"
+            className="fixed inset-0 h-full w-full cursor-default bg-neutral-950"
           />
 
           {/* 顶部、舞台与底部控制层 */}

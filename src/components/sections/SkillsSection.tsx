@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useRef, useCallback } from "react";
+import React, { useState, useRef, useCallback, useSyncExternalStore } from "react";
 import { motion } from "motion/react";
 import { cn } from "@/lib/utils";
 import { Marquee } from "@/components/ui/beui/marquee";
@@ -44,8 +44,19 @@ const SKILL_DATA: Record<SkillCategory, SkillItem[]> = {
   ],
 };
 
+const emptySubscribe = () => () => {};
+
+function useMounted() {
+  return useSyncExternalStore(
+    emptySubscribe,
+    () => true,
+    () => false
+  );
+}
+
 export function SkillsSection() {
   const [activeTab, setActiveTab] = useState<SkillCategory>("software");
+  const mounted = useMounted();
 
   const tabRefs = useRef<Record<SkillCategory, HTMLButtonElement | null>>({
     software: null,
@@ -162,7 +173,7 @@ export function SkillsSection() {
       >
         <motion.div
           key={activeTab}
-          initial={{ opacity: 0 }}
+          initial={mounted ? { opacity: 0 } : false}
           animate={{ opacity: 1 }}
           transition={{ duration: 0.18 }}
         >

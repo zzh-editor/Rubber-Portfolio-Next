@@ -14,15 +14,55 @@ export function InteractiveDayNightWindow() {
 
     let isIntersecting = false;
     let isGalleryOpen = false;
+    let canStreamVideo = false;
+    let loadTimer: number | undefined;
     const motionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const conn = (
+      navigator as Navigator & {
+        connection?: { saveData?: boolean; effectiveType?: string };
+      }
+    ).connection;
 
     const updatePlayback = () => {
-      if (isIntersecting && !isGalleryOpen && !document.hidden && !motionQuery.matches) {
+      if (
+        canStreamVideo &&
+        isIntersecting &&
+        !isGalleryOpen &&
+        !document.hidden &&
+        !motionQuery.matches
+      ) {
+        if (video.preload === "none") {
+          video.preload = "auto";
+        }
         video.play().catch(() => {});
       } else {
         video.pause();
       }
     };
+
+    const enableStreamWhenReady = () => {
+      if (conn?.saveData) return;
+      const slow = conn?.effectiveType === "slow-2g" || conn?.effectiveType === "2g" || conn?.effectiveType === "3g";
+      const activate = () => {
+        canStreamVideo = true;
+        updatePlayback();
+      };
+      if (slow) {
+        loadTimer = window.setTimeout(activate, 500);
+      } else {
+        activate();
+      }
+    };
+
+    const onWindowLoad = () => {
+      enableStreamWhenReady();
+    };
+
+    if (document.readyState === "complete") {
+      enableStreamWhenReady();
+    } else {
+      window.addEventListener("load", onWindowLoad, { once: true });
+    }
 
     const observer = new IntersectionObserver(
       ([entry]) => {
@@ -48,6 +88,8 @@ export function InteractiveDayNightWindow() {
     motionQuery.addEventListener("change", updatePlayback);
 
     return () => {
+      if (loadTimer !== undefined) window.clearTimeout(loadTimer);
+      window.removeEventListener("load", onWindowLoad);
       observer.disconnect();
       window.removeEventListener("gallery-visibility-change", handleGalleryChange);
       document.removeEventListener("visibilitychange", handleVisibilityChange);
@@ -75,7 +117,7 @@ export function InteractiveDayNightWindow() {
           playsInline
           loop
           muted
-          preload="metadata"
+          preload="none"
           className="w-full h-full object-cover pointer-events-none"
         >
           <source src={personalProfile.assets.heroVideoWebm} type="video/webm" />

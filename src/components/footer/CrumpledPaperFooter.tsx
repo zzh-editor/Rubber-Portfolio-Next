@@ -281,13 +281,13 @@ export function CrumpledPaperFooter() {
             onPointerMove={handleSheetPointerMove}
             onPointerLeave={resetTilt}
             className={cn(
-              "relative size-full p-5 sm:p-6 flex flex-col font-sans select-none",
+              "relative size-full p-4 min-[370px]:p-5 sm:p-6 flex flex-col font-sans select-none",
               isFlatFallback &&
                 "rounded-[3px] bg-[#f6f3eb] border border-stone-300/80 shadow-[0_20px_50px_rgba(0,0,0,0.35)]"
             )}
           >
             {/* 头像 logo.png：右边缘对齐信笺内容边缘，一半透出纸张上缘 */}
-            <div className="absolute -top-8 sm:-top-9 right-5 sm:right-6 size-16 sm:size-18 rounded-full border-2 border-[#f6f3eb] shadow-md ring-1 ring-stone-900/10 overflow-hidden bg-white z-20 pointer-events-none">
+            <div className="absolute -top-7 min-[370px]:-top-8 sm:-top-9 right-4 min-[370px]:right-5 sm:right-6 size-14 min-[370px]:size-16 sm:size-18 rounded-full border-2 border-[#f6f3eb] shadow-md ring-1 ring-stone-900/10 overflow-hidden bg-white z-20 pointer-events-none">
               <Image
                 src="/images/logo.png"
                 alt=""
@@ -299,18 +299,18 @@ export function CrumpledPaperFooter() {
             </div>
 
             {/* 姓名、职位与 MAIL / PHONE */}
-            <div className="pt-1 pr-20">
+            <div className="pt-0.5 min-[370px]:pt-1 pr-16 min-[370px]:pr-20">
               <h1
                 id={contactTitleId}
-                className="text-xl leading-tight font-bold tracking-tight text-stone-900"
+                className="text-lg min-[370px]:text-xl leading-tight font-bold tracking-tight text-stone-900"
               >
                 张壮浩
               </h1>
               <p className="text-xs text-stone-600 mt-0.5">视频团队负责人</p>
             </div>
 
-            <div className="mt-4 sm:mt-5 space-y-2.5 font-mono text-xs select-text">
-              <div className="flex items-center justify-between border-b border-stone-900/12 pb-2">
+            <div className="mt-2.5 min-[370px]:mt-4 sm:mt-5 space-y-1.5 min-[370px]:space-y-2.5 font-mono text-[11px] min-[370px]:text-xs select-text">
+              <div className="flex items-center justify-between border-b border-stone-900/12 pb-1.5 min-[370px]:pb-2">
                 <span className="text-[0.6875rem] font-semibold tracking-wider text-stone-600 uppercase select-none">
                   MAIL
                 </span>
@@ -321,7 +321,7 @@ export function CrumpledPaperFooter() {
                   zzh.editor@gmail.com
                 </a>
               </div>
-              <div className="flex items-center justify-between border-b border-stone-900/12 pb-2 pt-0.5">
+              <div className="flex items-center justify-between border-b border-stone-900/12 pb-1.5 min-[370px]:pb-2 pt-0.5">
                 <span className="text-[0.6875rem] font-semibold tracking-wider text-stone-600 uppercase select-none">
                   PHONE
                 </span>
@@ -335,7 +335,7 @@ export function CrumpledPaperFooter() {
             </div>
 
             {/* 社交图标与下载简历 */}
-            <div className="mt-4 flex items-center justify-around py-1">
+            <div className="mt-2.5 min-[370px]:mt-4 flex items-center justify-around py-0.5 min-[370px]:py-1">
               {socialList.map((social) => {
                 if (social.isCopy) {
                   return (
@@ -345,7 +345,7 @@ export function CrumpledPaperFooter() {
                       onClick={() => handleCopyWeChat(social.copyValue)}
                       aria-label="复制微信号"
                       title="点击复制微信"
-                      className="p-1.5 rounded-lg transition-transform duration-200 hover:scale-125 active:scale-95 cursor-pointer relative focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
+                      className="p-2 min-[370px]:p-2.5 rounded-lg transition-transform duration-200 hover:scale-125 active:scale-95 cursor-pointer relative focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
                     >
                       <Image
                         src={social.icon}
@@ -376,7 +376,7 @@ export function CrumpledPaperFooter() {
                     rel="noopener noreferrer"
                     aria-label={`访问 ${social.name}`}
                     title={social.name}
-                    className="p-1.5 rounded-lg transition-transform duration-200 hover:scale-125 active:scale-95 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
+                    className="p-2 min-[370px]:p-2.5 rounded-lg transition-transform duration-200 hover:scale-125 active:scale-95 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
                   >
                     <Image
                       src={social.icon}
@@ -391,11 +391,11 @@ export function CrumpledPaperFooter() {
               })}
             </div>
 
-            <div className="mt-4">
+            <div className="mt-2.5 min-[370px]:mt-4">
               <a
                 href="/Rubber-Resume.pdf"
                 download="张壮浩-个人简历.pdf"
-                className="w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-stone-900 text-[#faf8f5] hover:bg-stone-800 transition-colors text-xs font-medium shadow-xs focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
+                className="w-full flex items-center justify-center gap-2 py-2 min-[370px]:py-2.5 px-4 rounded-xl bg-stone-900 text-[#faf8f5] hover:bg-stone-800 transition-colors text-xs font-medium shadow-xs focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
               >
                 <Download className="size-3.5" aria-hidden="true" />
                 <span>下载简历 (PDF)</span>

@@ -241,7 +241,7 @@ function BouncyAccordionRow({
                       rel="noopener noreferrer"
                       aria-label={`访问 ${item.hrefLabel ?? ""} 官网`}
                       title={`访问 ${item.hrefLabel ?? ""} 官网`}
-                      className="relative z-10 inline-flex items-center justify-center size-6 rounded-md text-neutral-500 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-neutral-100 hover:bg-neutral-200/70 dark:hover:bg-neutral-700/70 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 dark:focus-visible:outline-blue-400"
+                      className="relative z-10 inline-flex items-center justify-center size-6 rounded-md text-neutral-500 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-neutral-100 hover:bg-neutral-200/70 dark:hover:bg-neutral-700/70 transition-colors after:content-[''] after:absolute after:-inset-2 [@media(pointer:fine)]:after:hidden focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 dark:focus-visible:outline-blue-400"
                     >
                       <ArrowUpRight className="size-3.5" aria-hidden="true" />
                     </a>

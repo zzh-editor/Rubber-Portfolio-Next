@@ -4,9 +4,9 @@ import * as React from "react";
 import * as THREE from "three";
 import gsap from "gsap";
 
-export const SHEET_ASPECT = 348 / 304;
+export const SHEET_ASPECT = 348 / 318;
 const CW = 1000;
-const CH = 874;
+const CH = 914;
 
 export interface PaperStageLayout {
   compact: boolean;
@@ -43,7 +43,7 @@ export function computePaperStageLayout(W: number, H: number): PaperStageLayout 
   const ballX = safeW - rightInset - ballSize / 2;
   const ballY = safeH - 24 - ballSize / 2;
 
-  const mx = 20;
+  const mx = safeW < 370 ? 12 : 20;
   const mt = 56;
   const mb = 24;
 
@@ -56,7 +56,8 @@ export function computePaperStageLayout(W: number, H: number): PaperStageLayout 
   }
 
   const openBottomInset = compact ? 36 : 24;
-  const openX = Math.max(mx + sheetW / 2, safeW - rightInset - sheetW / 2);
+  const sheetRightInset = safeW < 370 ? mx : rightInset;
+  const openX = Math.max(mx + sheetW / 2, safeW - sheetRightInset - sheetW / 2);
   const openY = Math.max(mt + sheetH / 2, safeH - openBottomInset - sheetH / 2);
 
   return { compact, ballSize, ballX, ballY, sheetW, sheetH, openX, openY };

@@ -529,8 +529,8 @@ export function DualFilmAccordion({
           className={cn(
             "h-full rounded-2xl select-none relative overflow-hidden [contain:layout_paint] transition-[flex-grow,width,border-color] duration-500 ease-[cubic-bezier(0.16,1,0.3,1)]",
             activeStrip === "video"
-              ? "flex-1 min-w-[240px] bg-neutral-900 border border-neutral-800 shadow-md group cursor-default"
-              : "w-14 sm:w-16 shrink-0 bg-gradient-to-b from-neutral-800 via-neutral-900 to-neutral-950 border border-neutral-700/80 hover:border-neutral-500"
+              ? "flex-1 min-w-0 bg-neutral-900 border border-neutral-800 shadow-md group cursor-default"
+              : "w-13 sm:w-16 shrink-0 bg-gradient-to-b from-neutral-800 via-neutral-900 to-neutral-950 border border-neutral-700/80 hover:border-neutral-500"
           )}
         >
           {/* 展开状态的 35mm 视频胶片带：完全展开后再渐显 (delay-[350ms])，避免半路展开卡片重叠闪烁 */}
@@ -571,16 +571,21 @@ export function DualFilmAccordion({
                   className="relative block h-28 w-40 sm:h-32 sm:w-48 shrink-0 overflow-hidden rounded-xs border-2 border-neutral-800 bg-neutral-950 group/frame transition-all duration-300 hover:border-neutral-500 hover:scale-[1.02] cursor-pointer text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-400"
                 >
                   <Image
-                    src={item.imageSrc}
+                    src={getThumbSrc(item.imageSrc)}
                     alt={item.title}
                     fill
                     sizes="(max-width: 640px) 160px, 192px"
+                    loading="lazy"
                     className="object-cover transition-transform duration-500 group-hover/frame:scale-105"
                     decoding="async"
+                    onError={(e) => {
+                      const t = e.currentTarget as HTMLImageElement;
+                      if (t.src !== item.imageSrc) t.src = item.imageSrc;
+                    }}
                   />
 
-                  {/* 暗色浮层（仅保留左下角播放标与标题） */}
-                  <div className="absolute inset-0 bg-black/45 opacity-0 group-hover/frame:opacity-100 group-focus-visible/frame:opacity-100 transition-opacity duration-200 flex flex-col justify-end p-2">
+                  {/* 暗色浮层（触屏设备默认呈现紧凑左下角播放标与标题，桌面悬浮显示） */}
+                  <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-transparent sm:bg-black/45 opacity-0 group-hover/frame:opacity-100 group-focus-visible/frame:opacity-100 [@media(hover:none)]:opacity-100 transition-opacity duration-200 flex flex-col justify-end p-2">
                     <div className="flex items-center gap-1.5 text-white">
                       <div className="flex size-5.5 items-center justify-center rounded-full bg-white/90 text-neutral-900 shadow-sm shrink-0">
                         <Play className="size-2.5 fill-current ml-0.5" aria-hidden="true" />
@@ -613,7 +618,7 @@ export function DualFilmAccordion({
             inert={activeStrip === "video"}
             tabIndex={activeStrip === "video" ? -1 : 0}
             className={cn(
-              "w-14 sm:w-16 h-full absolute left-0 top-0 flex flex-col items-center justify-between py-4 select-none z-20 cursor-pointer rounded-2xl focus-visible:outline-2 focus-visible:outline-offset-[-3px] focus-visible:outline-blue-400",
+              "w-13 sm:w-16 h-full absolute left-0 top-0 flex flex-col items-center justify-between py-4 select-none z-20 cursor-pointer rounded-2xl focus-visible:outline-2 focus-visible:outline-offset-[-3px] focus-visible:outline-blue-400",
               activeStrip === "video"
                 ? "opacity-0 pointer-events-none transition-opacity duration-100 delay-0"
                 : "opacity-100 pointer-events-auto transition-opacity duration-250 delay-[250ms]"
@@ -644,8 +649,8 @@ export function DualFilmAccordion({
           className={cn(
             "h-full rounded-2xl select-none relative overflow-hidden [contain:layout_paint] transition-[flex-grow,width,border-color] duration-500 ease-[cubic-bezier(0.16,1,0.3,1)]",
             activeStrip === "photo"
-              ? "flex-1 min-w-[240px] bg-neutral-900 border border-neutral-800 shadow-md group cursor-default"
-              : "w-14 sm:w-16 shrink-0 bg-gradient-to-b from-neutral-800 via-neutral-900 to-neutral-950 border border-neutral-700/80 hover:border-neutral-500"
+              ? "flex-1 min-w-0 bg-neutral-900 border border-neutral-800 shadow-md group cursor-default"
+              : "w-13 sm:w-16 shrink-0 bg-gradient-to-b from-neutral-800 via-neutral-900 to-neutral-950 border border-neutral-700/80 hover:border-neutral-500"
           )}
         >
           {/* 展开状态的 35mm 照片胶片带：固定右对齐 (right-0)，完全展开后再渐显 (delay-[350ms]) */}
@@ -700,7 +705,7 @@ export function DualFilmAccordion({
                   />
 
                   {/* 胶卷项目标签覆盖层 */}
-                  <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/20 to-transparent opacity-0 group-hover/frame:opacity-100 group-focus-visible/frame:opacity-100 transition-opacity duration-200 flex flex-col justify-end p-2.5">
+                  <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/20 to-transparent opacity-0 group-hover/frame:opacity-100 group-focus-visible/frame:opacity-100 [@media(hover:none)]:opacity-100 transition-opacity duration-200 flex flex-col justify-end p-2.5">
                     <span className="text-xs font-sans font-medium text-white line-clamp-1 drop-shadow-sm">
                       {card.projectTitle}
                     </span>
@@ -728,7 +733,7 @@ export function DualFilmAccordion({
             inert={activeStrip === "photo"}
             tabIndex={activeStrip === "photo" ? -1 : 0}
             className={cn(
-              "w-14 sm:w-16 h-full absolute right-0 top-0 flex flex-col items-center justify-between py-4 select-none z-20 cursor-pointer rounded-2xl focus-visible:outline-2 focus-visible:outline-offset-[-3px] focus-visible:outline-blue-400",
+              "w-13 sm:w-16 h-full absolute right-0 top-0 flex flex-col items-center justify-between py-4 select-none z-20 cursor-pointer rounded-2xl focus-visible:outline-2 focus-visible:outline-offset-[-3px] focus-visible:outline-blue-400",
               activeStrip === "photo"
                 ? "opacity-0 pointer-events-none transition-opacity duration-100 delay-0"
                 : "opacity-100 pointer-events-auto transition-opacity duration-250 delay-[250ms]"
@@ -789,7 +794,7 @@ export function DualFilmAccordion({
                 </div>
 
                 <div className="flex items-center gap-3 shrink-0">
-                  <span className="inline-block min-w-[10.5ch] text-right text-xs font-mono tabular-nums text-neutral-600 dark:text-neutral-400 select-none hidden sm:inline">
+                  <span className="hidden sm:inline-block min-w-[10.5ch] text-right text-xs font-mono tabular-nums text-neutral-600 dark:text-neutral-400 select-none">
                     {displayPhotos.length} 张照片
                   </span>
                   <button
@@ -813,7 +818,7 @@ export function DualFilmAccordion({
                 <div
                   role="tablist"
                   aria-label="摄影作品分类"
-                  className="inline-flex items-center p-1 rounded-full bg-neutral-100 dark:bg-neutral-800/90 border border-neutral-200/80 dark:border-neutral-700/80 shrink-0 self-start mb-2 overflow-x-auto no-scrollbar max-w-full"
+                  className="inline-flex items-center p-0.5 min-[370px]:p-1 rounded-full bg-neutral-100 dark:bg-neutral-800/90 border border-neutral-200/80 dark:border-neutral-700/80 shrink-0 self-start mb-2 overflow-x-auto no-scrollbar max-w-full"
                 >
                   {MAIN_CATEGORIES.map((cat, idx) => {
                     const isActive = mainCategory === cat.id;
@@ -837,7 +842,7 @@ export function DualFilmAccordion({
                         onKeyDown={(e) => handleMainTabKeyDown(e, idx)}
                         onClick={() => handleSelectMainCategory(cat.id)}
                         className={cn(
-                          "relative rounded-full px-3.5 py-1.5 text-xs font-sans font-medium whitespace-nowrap transition-colors cursor-pointer select-none z-10 flex items-center gap-1.5 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-blue-600 dark:focus-visible:outline-blue-400",
+                          "relative rounded-full px-1.5 min-[360px]:px-2.5 sm:px-3.5 py-1.5 text-[10.5px] min-[360px]:text-[11px] sm:text-xs font-sans font-medium whitespace-nowrap transition-colors cursor-pointer select-none z-10 flex items-center gap-0.5 min-[360px]:gap-1 sm:gap-1.5 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-blue-600 dark:focus-visible:outline-blue-400",
                           isActive
                             ? "text-white dark:text-neutral-900"
                             : "text-neutral-600 dark:text-neutral-400 hover:text-black dark:hover:text-white"
@@ -853,7 +858,7 @@ export function DualFilmAccordion({
                         <span>{cat.label}</span>
                         <span
                           className={cn(
-                            "text-[0.625rem] tabular-nums font-mono",
+                            "text-[0.5625rem] min-[360px]:text-[0.625rem] tabular-nums font-mono",
                             isActive ? "opacity-90" : "opacity-75"
                           )}
                         >
@@ -947,7 +952,7 @@ export function DualFilmAccordion({
               {activePhotoId === null && (
                 <div
                   onClick={(e) => e.stopPropagation()}
-                  className="fixed bottom-6 right-5 sm:bottom-8 sm:right-8 sm:hidden z-20 flex flex-col items-end pointer-events-auto"
+                  className="fixed bottom-[max(1.5rem,env(safe-area-inset-bottom))] right-[max(1.25rem,env(safe-area-inset-right))] sm:bottom-8 sm:right-8 sm:hidden z-20 flex flex-col items-end pointer-events-auto"
                 >
                   <AnimatePresence>
                     {showReturnHint && (
@@ -986,6 +991,7 @@ export function DualFilmAccordion({
                     }}
                     className={cn(
                       "relative flex items-center justify-center size-9 sm:size-10 rounded-full",
+                      "after:content-[''] after:absolute after:-inset-1.5",
                       "border transition-all duration-300 cursor-pointer shadow-xs active:scale-95",
                       "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 dark:focus-visible:outline-blue-400",
                       "bg-white/90 text-neutral-800 border-black/10 hover:border-black/20 hover:bg-white",
@@ -1073,7 +1079,7 @@ export function DualFilmAccordion({
                       ? "前往 Bilibili 原页面"
                       : "前往 Vimeo 原页面"
                   }
-                  className="inline-flex items-center justify-center size-7 sm:size-8 rounded-full shrink-0 text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-white hover:bg-neutral-100 dark:hover:bg-neutral-800 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 dark:focus-visible:outline-blue-400"
+                  className="relative inline-flex items-center justify-center size-7 sm:size-8 rounded-full shrink-0 text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-white hover:bg-neutral-100 dark:hover:bg-neutral-800 transition-colors after:content-[''] after:absolute after:-inset-2 sm:after:-inset-1.5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 dark:focus-visible:outline-blue-400"
                 >
                   <ExternalLink className="size-3.5 sm:size-4" aria-hidden="true" />
                 </a>
@@ -1084,7 +1090,7 @@ export function DualFilmAccordion({
                 onClick={() => setActiveVideo(null)}
                 aria-label="关闭视频弹窗"
                 title="关闭"
-                className="flex items-center justify-center size-8 sm:size-9 rounded-full shrink-0 text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-white hover:bg-neutral-100 dark:hover:bg-neutral-800 transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 dark:focus-visible:outline-blue-400"
+                className="relative flex items-center justify-center size-8 sm:size-9 rounded-full shrink-0 text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-white hover:bg-neutral-100 dark:hover:bg-neutral-800 transition-colors cursor-pointer after:content-[''] after:absolute after:-inset-1.5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 dark:focus-visible:outline-blue-400"
               >
                 <X className="size-4 sm:size-5" aria-hidden="true" />
               </button>
@@ -1134,14 +1140,19 @@ export function DualFilmAccordion({
                   >
                     <div className="relative aspect-video w-full overflow-hidden rounded-md border border-neutral-200/80 dark:border-neutral-700/80 bg-neutral-950">
                       <Image
-                        src={item.imageSrc}
+                        src={getThumbSrc(item.imageSrc)}
                         alt={item.title}
                         fill
                         sizes="176px"
+                        loading="lazy"
                         className="object-cover transition-transform duration-300 group-hover/playlist:scale-105"
                         decoding="async"
+                        onError={(e) => {
+                          const t = e.currentTarget as HTMLImageElement;
+                          if (t.src !== item.imageSrc) t.src = item.imageSrc;
+                        }}
                       />
-                      <div className="absolute inset-0 flex items-center justify-center bg-black/25 opacity-0 group-hover/playlist:opacity-100 transition-opacity">
+                      <div className="absolute inset-0 flex items-center justify-center bg-black/25 [@media(hover:none)]:bg-black/15 opacity-0 group-hover/playlist:opacity-100 [@media(hover:none)]:opacity-100 transition-opacity">
                         <div className="flex size-7 items-center justify-center rounded-full bg-white/95 text-neutral-900 shadow-sm">
                           <Play className="size-3 fill-current ml-0.5" aria-hidden="true" />
                         </div>

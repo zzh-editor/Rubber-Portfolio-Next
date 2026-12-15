@@ -33,9 +33,15 @@ export function ThemeToggle({ className }: { className?: string }) {
       <aside
         aria-label="Theme Switcher"
         aria-hidden="true"
-        className={cn("fixed top-5 right-5 sm:top-8 sm:right-8 z-[60]", className)}
+        className={cn(
+          "fixed top-[max(1.25rem,env(safe-area-inset-top))] right-[max(1.25rem,env(safe-area-inset-right))] sm:top-8 sm:right-8 z-[60]",
+          className
+        )}
       >
-        <div className="size-9 sm:size-10 rounded-full border shadow-xs bg-white/90 border-black/10 dark-surface-2 dark:border-white/15" />
+        <div className="flex items-center justify-center size-9 sm:size-10 rounded-full border shadow-xs bg-white/90 text-neutral-700 border-black/10 dark-surface-2 dark:text-amber-400 dark:border-white/15">
+          <Sun className="hidden dark:block size-4 text-amber-400" aria-hidden="true" />
+          <Moon className="block dark:hidden size-4 text-neutral-700" aria-hidden="true" />
+        </div>
       </aside>
     );
   }
@@ -99,7 +105,10 @@ export function ThemeToggle({ className }: { className?: string }) {
   return (
     <aside
       aria-label="Theme Switcher"
-      className={cn("fixed top-5 right-5 sm:top-8 sm:right-8 z-[60]", className)}
+      className={cn(
+        "fixed top-[max(1.25rem,env(safe-area-inset-top))] right-[max(1.25rem,env(safe-area-inset-right))] sm:top-8 sm:right-8 z-[60]",
+        className
+      )}
     >
       <button
         type="button"
@@ -108,6 +117,7 @@ export function ThemeToggle({ className }: { className?: string }) {
         title={isDark ? "切换为亮色模式" : "切换为暗色模式"}
         className={cn(
           "relative flex items-center justify-center size-9 sm:size-10 rounded-full",
+          "after:content-[''] after:absolute after:-inset-1.5 sm:after:hidden",
           "border transition-all duration-300 cursor-pointer shadow-xs",
           "hover:scale-105 active:scale-95",
           "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 dark:focus-visible:outline-blue-400",
