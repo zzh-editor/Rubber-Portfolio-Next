@@ -6,7 +6,6 @@ import React, {
   useCallback,
   useRef,
   useMemo,
-  useTransition,
   useSyncExternalStore,
   useId,
 } from "react";
@@ -127,17 +126,10 @@ export function DualFilmAccordion({
   // 多级画廊状态
   const [isGalleryOpen, setIsGalleryOpen] = useState(false);
 
-  // React Transition：胶囊高亮即刻更新（60fps 弹簧滑块），大列表更新分批执行，彻底解决卡顿
-  const [, startTransition] = useTransition();
-
-  // 一级分类："all" | "tws" | "personal"（即时状态）
+  // 一级分类："all" | "tws" | "personal"
   const [mainCategory, setMainCategory] = useState<"all" | "tws" | "personal">("all");
-  // 二级分类（即时状态）
+  // 二级分类
   const [twsSubCategory, setTwsSubCategory] = useState<string>("all");
-
-  // 延迟状态（供计算 200+ 张照片大网格，不阻塞主线程动画）
-  const [deferredMainCategory, setDeferredMainCategory] = useState<"all" | "tws" | "personal">("all");
-  const [deferredTwsSubCategory, setDeferredTwsSubCategory] = useState<string>("all");
 
   // 流式分批渲染上限
   const [renderLimit, setRenderLimit] = useState(BATCH_SIZE);
@@ -185,7 +177,7 @@ export function DualFilmAccordion({
     };
   }, [isGalleryOpen, activePhotoId]);
 
-  // 一级胶囊切换处理（0 掉帧）
+  // 一级胶囊切换处理（与列表同帧原子切换，避免延迟错位导致的多帧网格下推）
   const handleSelectMainCategory = useCallback(
     (catId: "all" | "tws" | "personal") => {
       setMainCategory(catId);
@@ -194,28 +186,18 @@ export function DualFilmAccordion({
       galleryScrollContainerRef.current?.scrollTo({ top: 0, behavior: "instant" });
       setShowReturnHint(false);
       setActivePhotoId(null);
-      startTransition(() => {
-        setDeferredMainCategory(catId);
-        setDeferredTwsSubCategory("all");
-      });
     },
-    [startTransition]
+    []
   );
 
-  // 二级胶囊切换处理（0 掉帧）
-  const handleSelectTwsSubCategory = useCallback(
-    (subId: string) => {
-      setTwsSubCategory(subId);
-      setRenderLimit(BATCH_SIZE);
-      galleryScrollContainerRef.current?.scrollTo({ top: 0, behavior: "instant" });
-      setShowReturnHint(false);
-      setActivePhotoId(null);
-      startTransition(() => {
-        setDeferredTwsSubCategory(subId);
-      });
-    },
-    [startTransition]
-  );
+  // 二级胶囊切换处理
+  const handleSelectTwsSubCategory = useCallback((subId: string) => {
+    setTwsSubCategory(subId);
+    setRenderLimit(BATCH_SIZE);
+    galleryScrollContainerRef.current?.scrollTo({ top: 0, behavior: "instant" });
+    setShowReturnHint(false);
+    setActivePhotoId(null);
+  }, []);
 
   // 切换胶卷展开项（依靠绝对锚定 + 容器 overflow-hidden 实现水平平滑物理裁切，绝无任何拉伸形变）
   const handleSwitchStrip = (target: "video" | "photo") => {
@@ -253,20 +235,20 @@ export function DualFilmAccordion({
     return { all, tws, personal };
   }, []);
 
-  // 计算当前分类下需要展示的照片列表（基于 deferred 状态，杜绝卡顿；灯箱中的图片亦与当前分类完全同步）
+  // 计算当前分类下需要展示的照片列表（与选中分类同步切换）
   const displayPhotos = useMemo(() => {
     const list: { project: PhotoProject; src: string; indexInProject: number }[] = [];
 
     let filteredProjects: PhotoProject[] = [];
-    if (deferredMainCategory === "all") {
+    if (mainCategory === "all") {
       filteredProjects = photoProjects;
-    } else if (deferredMainCategory === "personal") {
+    } else if (mainCategory === "personal") {
       filteredProjects = photoProjects.filter((p) => p.group === "personal");
-    } else if (deferredMainCategory === "tws") {
-      if (deferredTwsSubCategory === "all") {
+    } else if (mainCategory === "tws") {
+      if (twsSubCategory === "all") {
         filteredProjects = photoProjects.filter((p) => p.group === "tws");
       } else {
-        filteredProjects = photoProjects.filter((p) => p.id === deferredTwsSubCategory);
+        filteredProjects = photoProjects.filter((p) => p.id === twsSubCategory);
       }
     }
 
@@ -276,7 +258,7 @@ export function DualFilmAccordion({
       });
     }
     return list;
-  }, [deferredMainCategory, deferredTwsSubCategory]);
+  }, [mainCategory, twsSubCategory]);
 
   // 转为 beUI ImageViewer 所需的图片列表（缩略图用 WebP、放大视图用原图及精确宽高）
   const viewerImages = useMemo<LightboxImage[]>(() => {
@@ -374,12 +356,8 @@ export function DualFilmAccordion({
 
       setRenderLimit(nextLimit);
       setPendingScrollPhotoId(targetId);
-      startTransition(() => {
-        setDeferredMainCategory("all");
-        setDeferredTwsSubCategory("all");
-      });
     },
-    [startTransition]
+    []
   );
 
   // 打开画廊后在布局就绪时滚动定位到胶卷所点击的图片
@@ -549,7 +527,7 @@ export function DualFilmAccordion({
         {/* ==================== 1. 左侧：视频胶卷 ==================== */}
         <div
           className={cn(
-            "h-full rounded-2xl select-none relative overflow-hidden transition-all duration-500 ease-[cubic-bezier(0.16,1,0.3,1)]",
+            "h-full rounded-2xl select-none relative overflow-hidden [contain:layout_paint] transition-[flex-grow,width,border-color] duration-500 ease-[cubic-bezier(0.16,1,0.3,1)]",
             activeStrip === "video"
               ? "flex-1 min-w-[240px] bg-neutral-900 border border-neutral-800 shadow-md group cursor-default"
               : "w-14 sm:w-16 shrink-0 bg-gradient-to-b from-neutral-800 via-neutral-900 to-neutral-950 border border-neutral-700/80 hover:border-neutral-500"
@@ -664,7 +642,7 @@ export function DualFilmAccordion({
         {/* ==================== 2. 右侧：照片胶卷 ==================== */}
         <div
           className={cn(
-            "h-full rounded-2xl select-none relative overflow-hidden transition-all duration-500 ease-[cubic-bezier(0.16,1,0.3,1)]",
+            "h-full rounded-2xl select-none relative overflow-hidden [contain:layout_paint] transition-[flex-grow,width,border-color] duration-500 ease-[cubic-bezier(0.16,1,0.3,1)]",
             activeStrip === "photo"
               ? "flex-1 min-w-[240px] bg-neutral-900 border border-neutral-800 shadow-md group cursor-default"
               : "w-14 sm:w-16 shrink-0 bg-gradient-to-b from-neutral-800 via-neutral-900 to-neutral-950 border border-neutral-700/80 hover:border-neutral-500"
@@ -811,7 +789,7 @@ export function DualFilmAccordion({
                 </div>
 
                 <div className="flex items-center gap-3 shrink-0">
-                  <span className="text-xs font-mono tabular-nums text-neutral-600 dark:text-neutral-400 select-none hidden sm:inline">
+                  <span className="inline-block min-w-[10.5ch] text-right text-xs font-mono tabular-nums text-neutral-600 dark:text-neutral-400 select-none hidden sm:inline">
                     {displayPhotos.length} 张照片
                   </span>
                   <button
@@ -826,119 +804,119 @@ export function DualFilmAccordion({
                 </div>
               </div>
 
-              {/* Level 2: 完整照片墙网格 */}
-              <div className="relative w-full max-w-5xl flex-1 my-auto min-h-0 flex flex-col items-center justify-center overflow-hidden">
+              {/* Level 2: 固定分类胶囊栏 + 独立滚动照片墙网格（消除高度展开动画和内容滞后引起的多帧重排） */}
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className="relative w-full max-w-5xl flex-1 min-h-0 flex flex-col overflow-hidden"
+              >
+                {/* 一级分类胶囊 Tablist */}
+                <div
+                  role="tablist"
+                  aria-label="摄影作品分类"
+                  className="inline-flex items-center p-1 rounded-full bg-neutral-100 dark:bg-neutral-800/90 border border-neutral-200/80 dark:border-neutral-700/80 shrink-0 self-start mb-2 overflow-x-auto no-scrollbar max-w-full"
+                >
+                  {MAIN_CATEGORIES.map((cat, idx) => {
+                    const isActive = mainCategory === cat.id;
+                    const count =
+                      cat.id === "all"
+                        ? photoCounts.all
+                        : cat.id === "tws"
+                          ? photoCounts.tws
+                          : photoCounts.personal;
+                    return (
+                      <button
+                        key={`main-cat-${cat.id}`}
+                        ref={(el) => {
+                          mainTabRefs.current[cat.id] = el;
+                        }}
+                        id={`gallery-tab-${cat.id}`}
+                        type="button"
+                        role="tab"
+                        aria-selected={isActive}
+                        tabIndex={isActive ? 0 : -1}
+                        onKeyDown={(e) => handleMainTabKeyDown(e, idx)}
+                        onClick={() => handleSelectMainCategory(cat.id)}
+                        className={cn(
+                          "relative rounded-full px-3.5 py-1.5 text-xs font-sans font-medium whitespace-nowrap transition-colors cursor-pointer select-none z-10 flex items-center gap-1.5 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-blue-600 dark:focus-visible:outline-blue-400",
+                          isActive
+                            ? "text-white dark:text-neutral-900"
+                            : "text-neutral-600 dark:text-neutral-400 hover:text-black dark:hover:text-white"
+                        )}
+                      >
+                        {isActive && (
+                          <motion.div
+                            layoutId="mainCategoryPill"
+                            transition={PILL_SPRING}
+                            className="absolute inset-0 rounded-full bg-neutral-900 dark:bg-white shadow-sm -z-10"
+                          />
+                        )}
+                        <span>{cat.label}</span>
+                        <span
+                          className={cn(
+                            "text-[0.625rem] tabular-nums font-mono",
+                            isActive ? "opacity-90" : "opacity-75"
+                          )}
+                        >
+                          ({count})
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+
                 <div
                   ref={galleryScrollContainerRef}
                   onScroll={handleGalleryScroll}
-                  onClick={(e) => e.stopPropagation()}
-                  className="w-full h-full overflow-y-auto py-1 flex flex-col no-scrollbar"
+                  className="w-full flex-1 min-h-0 overflow-y-auto py-1 flex flex-col no-scrollbar"
                 >
-                  {/* 一级分类胶囊 Tablist */}
-                  <div
-                    role="tablist"
-                    aria-label="摄影作品分类"
-                    className="inline-flex items-center p-1 rounded-full bg-neutral-100 dark:bg-neutral-800/90 border border-neutral-200/80 dark:border-neutral-700/80 shrink-0 self-start mb-2 overflow-x-auto no-scrollbar max-w-full"
-                  >
-                    {MAIN_CATEGORIES.map((cat, idx) => {
-                      const isActive = mainCategory === cat.id;
-                      const count =
-                        cat.id === "all"
-                          ? photoCounts.all
-                          : cat.id === "tws"
-                            ? photoCounts.tws
-                            : photoCounts.personal;
-                      return (
+                  {/* TodayWellSpent 二级项目胶囊（置于滚动视口内部顶部，切换分类时不挤压滚动容器高度） */}
+                  {mainCategory === "tws" && (
+                    <motion.div
+                      initial={{ opacity: 0 }}
+                      animate={{ opacity: 1 }}
+                      transition={{ duration: shouldReduceMotion ? 0.08 : 0.16 }}
+                      className="mb-3 shrink-0"
+                    >
+                      <div className="grid grid-rows-2 grid-flow-col auto-cols-max gap-1.5 overflow-x-auto no-scrollbar py-0.5 max-w-full">
                         <button
-                          key={`main-cat-${cat.id}`}
-                          ref={(el) => {
-                            mainTabRefs.current[cat.id] = el;
-                          }}
-                          id={`gallery-tab-${cat.id}`}
                           type="button"
-                          role="tab"
-                          aria-selected={isActive}
-                          tabIndex={isActive ? 0 : -1}
-                          onKeyDown={(e) => handleMainTabKeyDown(e, idx)}
-                          onClick={() => handleSelectMainCategory(cat.id)}
+                          aria-pressed={twsSubCategory === "all"}
+                          onClick={() => handleSelectTwsSubCategory("all")}
                           className={cn(
-                            "relative rounded-full px-3.5 py-1.5 text-xs font-sans whitespace-nowrap transition-colors cursor-pointer select-none z-10 flex items-center gap-1.5 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-blue-600 dark:focus-visible:outline-blue-400",
-                            isActive
-                              ? "font-semibold text-white dark:text-neutral-900"
-                              : "font-medium text-neutral-600 dark:text-neutral-400 hover:text-black dark:hover:text-white"
+                            "px-3 py-1 rounded-full text-xs font-sans font-medium whitespace-nowrap transition-colors cursor-pointer text-left border tabular-nums focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 dark:focus-visible:outline-blue-400",
+                            twsSubCategory === "all"
+                              ? "bg-neutral-800 text-white dark:bg-white dark:text-neutral-900 border-transparent shadow-xs"
+                              : "bg-neutral-100 dark:bg-neutral-800/80 text-neutral-600 dark:text-neutral-400 hover:text-black dark:hover:text-white border-neutral-200/70 dark:border-neutral-700/70"
                           )}
                         >
-                          {isActive && (
-                            <motion.div
-                              layoutId="mainCategoryPill"
-                              transition={PILL_SPRING}
-                              className="absolute inset-0 rounded-full bg-neutral-900 dark:bg-white shadow-sm -z-10"
-                            />
-                          )}
-                          <span>{cat.label}</span>
-                          <span
-                            className={cn(
-                              "text-[0.625rem] tabular-nums font-mono",
-                              isActive ? "opacity-90" : "opacity-75"
-                            )}
-                          >
-                            ({count})
-                          </span>
+                          全部 TWS 项目 ({photoCounts.tws})
                         </button>
-                      );
-                    })}
-                  </div>
 
-                  {/* TodayWellSpent 二级项目胶囊 */}
-                  <AnimatePresence>
-                    {mainCategory === "tws" && (
-                      <motion.div
-                        initial={{ opacity: 0, height: 0, y: -4 }}
-                        animate={{ opacity: 1, height: "auto", y: 0 }}
-                        exit={{ opacity: 0, height: 0, y: -4 }}
-                        transition={{ duration: 0.25, ease: [0.16, 1, 0.3, 1] }}
-                        className="mb-3 shrink-0 overflow-hidden"
-                      >
-                        <div className="grid grid-rows-2 grid-flow-col auto-cols-max gap-1.5 overflow-x-auto no-scrollbar py-0.5 max-w-full">
-                          <button
-                            type="button"
-                            aria-pressed={twsSubCategory === "all"}
-                            onClick={() => handleSelectTwsSubCategory("all")}
-                            className={cn(
-                              "px-3 py-1 rounded-full text-xs font-sans whitespace-nowrap transition-all cursor-pointer text-left border tabular-nums focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 dark:focus-visible:outline-blue-400",
-                              twsSubCategory === "all"
-                                ? "bg-neutral-800 text-white dark:bg-white dark:text-neutral-900 font-semibold border-transparent shadow-xs"
-                                : "bg-neutral-100 dark:bg-neutral-800/80 text-neutral-600 dark:text-neutral-400 hover:text-black dark:hover:text-white border-neutral-200/70 dark:border-neutral-700/70"
-                            )}
-                          >
-                            全部 TWS 项目 ({photoCounts.tws})
-                          </button>
+                        {photoProjects
+                          .filter((p) => p.group === "tws")
+                          .map((p) => (
+                            <button
+                              key={`tws-sub-${p.id}`}
+                              type="button"
+                              aria-pressed={twsSubCategory === p.id}
+                              onClick={() => handleSelectTwsSubCategory(p.id)}
+                              className={cn(
+                                "px-3 py-1 rounded-full text-xs font-sans font-medium whitespace-nowrap transition-colors cursor-pointer text-left border tabular-nums focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 dark:focus-visible:outline-blue-400",
+                                twsSubCategory === p.id
+                                  ? "bg-neutral-800 text-white dark:bg-white dark:text-neutral-900 border-transparent shadow-xs"
+                                  : "bg-neutral-100 dark:bg-neutral-800/80 text-neutral-600 dark:text-neutral-400 hover:text-black dark:hover:text-white border-neutral-200/70 dark:border-neutral-700/70"
+                              )}
+                            >
+                              {p.title} ({p.photos.length})
+                            </button>
+                          ))}
+                      </div>
+                    </motion.div>
+                  )}
 
-                          {photoProjects
-                            .filter((p) => p.group === "tws")
-                            .map((p) => (
-                              <button
-                                key={`tws-sub-${p.id}`}
-                                type="button"
-                                aria-pressed={twsSubCategory === p.id}
-                                onClick={() => handleSelectTwsSubCategory(p.id)}
-                                className={cn(
-                                  "px-3 py-1 rounded-full text-xs font-sans whitespace-nowrap transition-all cursor-pointer text-left border tabular-nums focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 dark:focus-visible:outline-blue-400",
-                                  twsSubCategory === p.id
-                                    ? "bg-neutral-800 text-white dark:bg-white dark:text-neutral-900 font-semibold border-transparent shadow-xs"
-                                    : "bg-neutral-100 dark:bg-neutral-800/80 text-neutral-600 dark:text-neutral-400 hover:text-black dark:hover:text-white border-neutral-200/70 dark:border-neutral-700/70"
-                                )}
-                              >
-                                {p.title} ({p.photos.length})
-                              </button>
-                            ))}
-                        </div>
-                      </motion.div>
-                    )}
-                  </AnimatePresence>
-
-                  {/* 照片网格展示（集成 beUI ImageViewer 共享元素形变、2x 缩放与拖拽平移） */}
+                  {/* 照片网格展示（按分类独立挂载网格 + 集成 beUI ImageViewer 共享元素形变） */}
                   <ImageViewerGallery
+                    key={`${mainCategory}-${twsSubCategory}`}
                     role="tabpanel"
                     aria-labelledby={`gallery-tab-${mainCategory}`}
                     className="grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3 pt-1"
@@ -948,7 +926,7 @@ export function DualFilmAccordion({
                         key={`grid-photo-${img.id}`}
                         imageId={img.id}
                         loading={idx < 8 ? "eager" : "lazy"}
-                        className="aspect-[4/3] border border-neutral-200 dark:border-neutral-800 group transition-transform duration-300 hover:scale-[1.01] hover:border-neutral-400 cursor-pointer text-left shadow-2xs [content-visibility:auto] [contain-intrinsic-size:auto_280px]"
+                        className="aspect-[4/3] border border-neutral-200 dark:border-neutral-800 group transition-transform duration-300 hover:scale-[1.01] hover:border-neutral-400 cursor-pointer text-left shadow-2xs"
                         imageClassName="transition-transform duration-300 group-hover:scale-105"
                       >
                         <div className="absolute inset-x-0 bottom-0 p-1.5 bg-gradient-to-t from-black/70 via-black/30 to-transparent opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity pointer-events-none">

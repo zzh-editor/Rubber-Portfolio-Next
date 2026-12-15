@@ -8,8 +8,10 @@ import {
   AnimatePresence,
   animate,
   motion,
+  useMotionTemplate,
   useMotionValue,
   useReducedMotion,
+  useTransform,
 } from "motion/react";
 import {
   type ComponentPropsWithRef,
@@ -421,7 +423,7 @@ export function ImageViewerCounter({
     <span
       aria-live="polite"
       {...props}
-      className={cn("text-xs font-mono tabular-nums", className)}
+      className={cn("inline-block min-w-[9ch] text-left text-xs font-mono tabular-nums", className)}
     >
       {t("counter", { current: Math.max(1, displayIndex + 1), total: images.length })}
     </span>
@@ -566,16 +568,30 @@ export function ImageViewerContent({
     setFailed(false);
   }
 
-  // FLIP 浮动承载框几何 MotionValues（零重排、零 Effect setState）
-  const boxLeft = useMotionValue(0);
-  const boxTop = useMotionValue(0);
-  const boxWidth = useMotionValue(320);
-  const boxHeight = useMotionValue(240);
+  // GPU 合成层 FLIP 状态：基础尺寸仅在目标切换时赋值，过渡帧全程只动画 tx/ty/sx/sy（零重排、零 Layout Shift）
+  const baseW = useMotionValue(320);
+  const baseH = useMotionValue(240);
+  const tx = useMotionValue(0);
+  const ty = useMotionValue(0);
+  const sx = useMotionValue(1);
+  const sy = useMotionValue(1);
   const boxRadius = useMotionValue(12);
   const boxOpacity = useMotionValue(1);
   const chromeOpacity = useMotionValue(0);
   const panX = useMotionValue(0);
   const panY = useMotionValue(0);
+  const boxTransform = useMotionTemplate`translate3d(${tx}px, ${ty}px, 0px) scale(${sx}, ${sy})`;
+  const boxBorderRadius = useTransform([boxRadius, sx, sy], ([r, x, y]) => {
+    const rx = Number(r) / Math.max(Number(x) || 1, 0.08);
+    const ry = Number(r) / Math.max(Number(y) || 1, 0.08);
+    return `${rx.toFixed(2)}px / ${ry.toFixed(2)}px`;
+  });
+  const innerCounterTransform = useTransform([sx, sy], ([x, y]) => {
+    const safeX = Math.max(Number(x) || 1, 1e-4);
+    const safeY = Math.max(Number(y) || 1, 1e-4);
+    const cover = Math.max(safeX, safeY);
+    return `scale(${(cover / safeX).toFixed(5)}, ${(cover / safeY).toFixed(5)})`;
+  });
   const swipeRef = useRef<{ x: number; y: number } | null>(null);
   const panHelp = useId();
 
@@ -625,13 +641,15 @@ export function ImageViewerContent({
       image.width,
       image.height
     );
-    boxLeft.set(target.left);
-    boxTop.set(target.top);
-    boxWidth.set(target.width);
-    boxHeight.set(target.height);
-  }, [stageBox, image, isClosing, boxLeft, boxTop, boxWidth, boxHeight]);
+    baseW.jump(target.width);
+    baseH.jump(target.height);
+    tx.jump(target.left);
+    ty.jump(target.top);
+    sx.jump(1);
+    sy.jump(1);
+  }, [stageBox, image, isClosing, baseW, baseH, tx, ty, sx, sy]);
 
-  // 核心 FLIP 生命周期：打开形变、切图平滑换比例、关闭无极归位
+  // 核心 FLIP 生命周期：打开形变、切图平滑换比例、关闭无极归位（纯 transform，零 Layout Shift）
   useLayoutEffect(() => {
     if (!isVisible || !activeImage) {
       prevOpenIdRef.current = null;
@@ -642,14 +660,16 @@ export function ImageViewerContent({
     const stage = stageRef.current;
     if (!dialog || !stage) return;
 
-    // 1. 进入关闭态：从当前位置无极缩放飞回背景缩略图
+    // 1. 进入关闭态：从当前实际屏幕矩形无极缩放飞回背景缩略图
     if (isClosing) {
       let cancelled = false;
       const destRect = findThumbRect(activeImage.id);
-      const curW = boxWidth.get();
-      const curH = boxHeight.get();
-      const curL = boxLeft.get();
-      const curT = boxTop.get();
+      const curL = tx.get();
+      const curT = ty.get();
+      const bw = Math.max(baseW.get(), 1);
+      const bh = Math.max(baseH.get(), 1);
+      const curW = bw * sx.get();
+      const curH = bh * sy.get();
 
       const fallbackRect: ViewportRect = {
         left: curL + curW * 0.06,
@@ -670,10 +690,10 @@ export function ImageViewerContent({
 
       const anims = [
         animate(chromeOpacity, 0, { duration: 0.22, ease: EASE_OUT }),
-        animate(boxLeft, dest.left, FLIP_CLOSE_SPRING),
-        animate(boxTop, dest.top, FLIP_CLOSE_SPRING),
-        animate(boxWidth, dest.width, FLIP_CLOSE_SPRING),
-        animate(boxHeight, dest.height, FLIP_CLOSE_SPRING),
+        animate(tx, dest.left, FLIP_CLOSE_SPRING),
+        animate(ty, dest.top, FLIP_CLOSE_SPRING),
+        animate(sx, dest.width / bw, FLIP_CLOSE_SPRING),
+        animate(sy, dest.height / bh, FLIP_CLOSE_SPRING),
         animate(boxRadius, destRect ? 8 : 16, FLIP_CLOSE_SPRING),
       ];
       if (!destRect) {
@@ -705,30 +725,34 @@ export function ImageViewerContent({
 
     const stageRect = stage.getBoundingClientRect();
     const target = computeTargetRect(stageRect, activeImage.width, activeImage.height);
+    const targetW = Math.max(target.width, 1);
+    const targetH = Math.max(target.height, 1);
     const wasOpenId = prevOpenIdRef.current;
     prevOpenIdRef.current = activeImage.id;
 
     // 2A. 从相册缩略图首次展开
     if (wasOpenId === null) {
       const start = thumbRect ?? {
-        left: target.left + target.width * 0.05,
-        top: target.top + target.height * 0.05,
-        width: target.width * 0.9,
-        height: target.height * 0.9,
+        left: target.left + targetW * 0.05,
+        top: target.top + targetH * 0.05,
+        width: targetW * 0.9,
+        height: targetH * 0.9,
       };
-      boxLeft.jump(start.left);
-      boxTop.jump(start.top);
-      boxWidth.jump(start.width);
-      boxHeight.jump(start.height);
+      baseW.jump(targetW);
+      baseH.jump(targetH);
+      tx.jump(start.left);
+      ty.jump(start.top);
+      sx.jump(start.width / targetW);
+      sy.jump(start.height / targetH);
       boxRadius.jump(thumbRect ? 8 : 12);
       boxOpacity.jump(thumbRect ? 1 : 0);
       chromeOpacity.jump(0);
 
       if (reduce) {
-        boxLeft.jump(target.left);
-        boxTop.jump(target.top);
-        boxWidth.jump(target.width);
-        boxHeight.jump(target.height);
+        tx.jump(target.left);
+        ty.jump(target.top);
+        sx.jump(1);
+        sy.jump(1);
         boxRadius.jump(12);
         boxOpacity.jump(1);
         chromeOpacity.jump(1);
@@ -738,10 +762,10 @@ export function ImageViewerContent({
       const anims = [
         animate(chromeOpacity, 1, { duration: 0.24, ease: EASE_OUT }),
         animate(boxOpacity, 1, { duration: 0.16, ease: EASE_OUT }),
-        animate(boxLeft, target.left, FLIP_OPEN_SPRING),
-        animate(boxTop, target.top, FLIP_OPEN_SPRING),
-        animate(boxWidth, target.width, FLIP_OPEN_SPRING),
-        animate(boxHeight, target.height, FLIP_OPEN_SPRING),
+        animate(tx, target.left, FLIP_OPEN_SPRING),
+        animate(ty, target.top, FLIP_OPEN_SPRING),
+        animate(sx, 1, FLIP_OPEN_SPRING),
+        animate(sy, 1, FLIP_OPEN_SPRING),
         animate(boxRadius, 12, FLIP_OPEN_SPRING),
       ];
       return () => {
@@ -749,20 +773,33 @@ export function ImageViewerContent({
       };
     }
 
-    // 2B. 灯箱内左右切换不同比例图片：平滑插值宽高与位置
+    // 2B. 灯箱内左右切换不同比例图片：读取当前屏幕矩阵并以 transform 平滑插值到新比例
     if (wasOpenId !== activeImage.id) {
       if (reduce) {
-        boxLeft.jump(target.left);
-        boxTop.jump(target.top);
-        boxWidth.jump(target.width);
-        boxHeight.jump(target.height);
+        baseW.jump(targetW);
+        baseH.jump(targetH);
+        tx.jump(target.left);
+        ty.jump(target.top);
+        sx.jump(1);
+        sy.jump(1);
         return;
       }
+      const curL = tx.get();
+      const curT = ty.get();
+      const curW = baseW.get() * sx.get();
+      const curH = baseH.get() * sy.get();
+      baseW.jump(targetW);
+      baseH.jump(targetH);
+      tx.jump(curL);
+      ty.jump(curT);
+      sx.jump(curW / targetW);
+      sy.jump(curH / targetH);
+
       const anims = [
-        animate(boxLeft, target.left, FLIP_SWAP_SPRING),
-        animate(boxTop, target.top, FLIP_SWAP_SPRING),
-        animate(boxWidth, target.width, FLIP_SWAP_SPRING),
-        animate(boxHeight, target.height, FLIP_SWAP_SPRING),
+        animate(tx, target.left, FLIP_SWAP_SPRING),
+        animate(ty, target.top, FLIP_SWAP_SPRING),
+        animate(sx, 1, FLIP_SWAP_SPRING),
+        animate(sy, 1, FLIP_SWAP_SPRING),
         animate(boxRadius, 12, FLIP_SWAP_SPRING),
       ];
       return () => {
@@ -775,10 +812,12 @@ export function ImageViewerContent({
     activeImage,
     reduce,
     finishClose,
-    boxLeft,
-    boxTop,
-    boxWidth,
-    boxHeight,
+    baseW,
+    baseH,
+    tx,
+    ty,
+    sx,
+    sy,
     boxRadius,
     boxOpacity,
     chromeOpacity,
@@ -948,99 +987,107 @@ export function ImageViewerContent({
             </div>
           </div>
 
-          {/* 浮动 FLIP 图片承载框：负责无极展开、换图变形与无缝缩回缩略图 */}
+          {/* 浮动 FLIP 图片承载框：纯 GPU transform 形变 + 反向等比防拉伸包装，零重排与 Layout Shift */}
           <motion.div
             data-lightbox-content=""
             style={{
               position: "fixed",
-              left: boxLeft,
-              top: boxTop,
-              width: boxWidth,
-              height: boxHeight,
-              borderRadius: boxRadius,
+              left: 0,
+              top: 0,
+              width: baseW,
+              height: baseH,
+              transform: boxTransform,
+              transformOrigin: "0 0",
+              borderRadius: boxBorderRadius,
               opacity: boxOpacity,
+              willChange: "transform",
               overflow: "hidden",
               zIndex: 5,
             }}
             className={cn("select-none shadow-2xl", isClosing && "pointer-events-none")}
           >
-            <AnimatePresence initial={false} custom={{ direction: navState.direction, reduce }}>
-              <PresenceGate key={activeSession}>
-                {({ isPresent: slidePresent, gate }) => (
-                  <motion.div
-                    {...gate}
-                    custom={{ direction: navState.direction, reduce }}
-                    variants={slideSwapVariants}
-                    initial={navState.direction === 0 ? false : "enter"}
-                    animate="visible"
-                    exit="exit"
-                    className="absolute inset-0"
-                  >
-                    {/* 底层垫已缓存的轻量缩略图，防止换图或解码瞬间闪黑 */}
-                    {activeImage.thumbnailSrc && (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img
-                        src={activeImage.thumbnailSrc}
-                        alt=""
-                        aria-hidden="true"
+            <motion.div
+              style={{ transform: innerCounterTransform }}
+              className="absolute inset-0 origin-center"
+            >
+              <AnimatePresence initial={false} custom={{ direction: navState.direction, reduce }}>
+                <PresenceGate key={activeSession}>
+                  {({ isPresent: slidePresent, gate }) => (
+                    <motion.div
+                      {...gate}
+                      custom={{ direction: navState.direction, reduce }}
+                      variants={slideSwapVariants}
+                      initial={navState.direction === 0 ? false : "enter"}
+                      animate="visible"
+                      exit="exit"
+                      className="absolute inset-0"
+                    >
+                      {/* 底层垫已缓存的轻量缩略图，防止换图或解码瞬间闪黑 */}
+                      {activeImage.thumbnailSrc && (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img
+                          src={activeImage.thumbnailSrc}
+                          alt=""
+                          aria-hidden="true"
+                          draggable={false}
+                          className="absolute inset-0 block h-full w-full select-none object-cover"
+                        />
+                      )}
+                      <motion.img
+                        src={activeImage.src}
+                        alt={activeImage.alt}
+                        width={activeImage.width}
+                        height={activeImage.height}
                         draggable={false}
-                        className="absolute inset-0 block h-full w-full select-none object-cover"
+                        onError={() => {
+                          if (slidePresent && !isClosing) setFailed(true);
+                        }}
+                        drag
+                        dragListener={zoom && !isClosing}
+                        dragConstraints={{
+                          left: -panBounds.x,
+                          right: panBounds.x,
+                          top: -panBounds.y,
+                          bottom: panBounds.y,
+                        }}
+                        dragElastic={0.08}
+                        dragMomentum={false}
+                        animate={{
+                          scale: zoom && !isClosing ? 2 : 1,
+                        }}
+                        transition={reduce ? { duration: 0 } : FLIP_SWAP_SPRING}
+                        onPointerDown={(event) => {
+                          event.preventDefault();
+                          if (!zoom && !isClosing && event.isPrimary) {
+                            swipeRef.current = { x: event.clientX, y: event.clientY };
+                          }
+                        }}
+                        onPointerUp={(event) => {
+                          const start = swipeRef.current;
+                          swipeRef.current = null;
+                          if (!start || zoom || isClosing) return;
+                          const dx = event.clientX - start.x;
+                          const dy = event.clientY - start.y;
+                          if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5) {
+                            move(dx < 0 ? 1 : -1);
+                          }
+                        }}
+                        onPointerCancel={() => {
+                          swipeRef.current = null;
+                        }}
+                        className="relative block h-full w-full select-none object-cover"
+                        style={{
+                          x: panX,
+                          y: panY,
+                          touchAction: zoom ? "none" : "pan-y",
+                          cursor: zoom ? "grab" : undefined,
+                        }}
                       />
-                    )}
-                    <motion.img
-                      src={activeImage.src}
-                      alt={activeImage.alt}
-                      width={activeImage.width}
-                      height={activeImage.height}
-                      draggable={false}
-                      onError={() => {
-                        if (slidePresent && !isClosing) setFailed(true);
-                      }}
-                      drag
-                      dragListener={zoom && !isClosing}
-                      dragConstraints={{
-                        left: -panBounds.x,
-                        right: panBounds.x,
-                        top: -panBounds.y,
-                        bottom: panBounds.y,
-                      }}
-                      dragElastic={0.08}
-                      dragMomentum={false}
-                      animate={{
-                        scale: zoom && !isClosing ? 2 : 1,
-                      }}
-                      transition={reduce ? { duration: 0 } : FLIP_SWAP_SPRING}
-                      onPointerDown={(event) => {
-                        event.preventDefault();
-                        if (!zoom && !isClosing && event.isPrimary) {
-                          swipeRef.current = { x: event.clientX, y: event.clientY };
-                        }
-                      }}
-                      onPointerUp={(event) => {
-                        const start = swipeRef.current;
-                        swipeRef.current = null;
-                        if (!start || zoom || isClosing) return;
-                        const dx = event.clientX - start.x;
-                        const dy = event.clientY - start.y;
-                        if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5) {
-                          move(dx < 0 ? 1 : -1);
-                        }
-                      }}
-                      onPointerCancel={() => {
-                        swipeRef.current = null;
-                      }}
-                      className="relative block h-full w-full select-none object-cover"
-                      style={{
-                        x: panX,
-                        y: panY,
-                        touchAction: zoom ? "none" : "pan-y",
-                        cursor: zoom ? "grab" : undefined,
-                      }}
-                    />
-                  </motion.div>
-                )}
-              </PresenceGate>
-            </AnimatePresence>
+                    </motion.div>
+                  )}
+                </PresenceGate>
+              </AnimatePresence>
+            </motion.div>
             {failed && (
               <p
                 role="status"

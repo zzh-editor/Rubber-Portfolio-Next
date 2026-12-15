@@ -2,8 +2,41 @@
 
 @custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *, .dark, .dark *));
 
+/* 度量对齐的中文字体回退定义，消除 Noto Sans SC Variable 到达时的行盒高度跳变 */
+@font-face {
+  font-family: "Noto Sans SC Fallback";
+  font-style: normal;
+  font-weight: 100 550;
+  src:
+    local("PingFang SC Regular"),
+    local("PingFang SC"),
+    local("Hiragino Sans GB"),
+    local("Microsoft YaHei"),
+    local("Heiti SC"),
+    local("Arial");
+  ascent-override: 116%;
+  descent-override: 28.8%;
+  line-gap-override: 0%;
+}
+
+@font-face {
+  font-family: "Noto Sans SC Fallback";
+  font-style: normal;
+  font-weight: 551 900;
+  src:
+    local("PingFang SC Semibold"),
+    local("PingFang SC Medium"),
+    local("PingFang SC"),
+    local("Hiragino Sans GB"),
+    local("Microsoft YaHei Bold"),
+    local("Arial Bold");
+  ascent-override: 116%;
+  descent-override: 28.8%;
+  line-gap-override: 0%;
+}
+
 @theme inline {
-  --font-sans: "Noto Sans SC Variable", -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", system-ui, sans-serif;
+  --font-sans: "Noto Sans SC Variable", "Noto Sans SC Fallback", -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", system-ui, sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 

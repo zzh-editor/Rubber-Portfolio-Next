@@ -30,9 +30,13 @@ export function ThemeToggle({ className }: { className?: string }) {
 
   if (!mounted) {
     return (
-      <div className={cn("fixed top-5 right-5 sm:top-8 sm:right-8 z-[60]", className)}>
-        <div className="w-9 h-9 rounded-full bg-neutral-100 dark:bg-neutral-800 animate-pulse" />
-      </div>
+      <aside
+        aria-label="Theme Switcher"
+        aria-hidden="true"
+        className={cn("fixed top-5 right-5 sm:top-8 sm:right-8 z-[60]", className)}
+      >
+        <div className="size-9 sm:size-10 rounded-full border shadow-xs bg-white/90 border-black/10 dark-surface-2 dark:border-white/15" />
+      </aside>
     );
   }
 

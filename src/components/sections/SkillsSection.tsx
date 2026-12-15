@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useRef, useCallback } from "react";
-import { motion, AnimatePresence } from "motion/react";
+import { motion } from "motion/react";
 import { cn } from "@/lib/utils";
 import { Marquee } from "@/components/ui/beui/marquee";
 
@@ -127,10 +127,10 @@ export function SkillsSection() {
               onKeyDown={(e) => handleTabKeyDown(e, idx)}
               onClick={() => setActiveTab(cat.id)}
               className={cn(
-                "relative rounded-full px-3.5 py-1.5 text-xs font-sans whitespace-nowrap transition-colors cursor-pointer select-none z-10 flex items-center gap-1.5 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-blue-600 dark:focus-visible:outline-blue-400",
+                "relative rounded-full px-3.5 py-1.5 text-xs font-sans font-medium whitespace-nowrap transition-colors cursor-pointer select-none z-10 flex items-center gap-1.5 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-blue-600 dark:focus-visible:outline-blue-400",
                 isActive
-                  ? "font-semibold text-white dark:text-neutral-900"
-                  : "font-medium text-neutral-600 dark:text-neutral-400 hover:text-black dark:hover:text-white"
+                  ? "text-white dark:text-neutral-900"
+                  : "text-neutral-600 dark:text-neutral-400 hover:text-black dark:hover:text-white"
               )}
             >
               {isActive && (
@@ -154,38 +154,35 @@ export function SkillsSection() {
         })}
       </div>
 
-      {/* 技能胶囊 Tabpanel */}
+      {/* 技能胶囊 Tabpanel：预留最小高度，杜绝切换“软件/其它”时底部文档高度跳动 */}
       <div
         role="tabpanel"
         aria-labelledby={`skills-tab-${activeTab}`}
-        className="pt-1"
+        className="pt-1 min-h-[82px]"
       >
-        <AnimatePresence mode="wait">
-          <motion.div
-            key={activeTab}
-            initial={{ opacity: 0, y: 3 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -3 }}
-            transition={{ duration: 0.18 }}
-          >
-            {useMarquee ? (
-              <div className="flex flex-col gap-2.5 py-1">
-                <Marquee speed={28} direction="left" gap="0.625rem" fade pauseOnHover>
-                  {row1.map((skill) => renderCapsule(skill))}
+        <motion.div
+          key={activeTab}
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          transition={{ duration: 0.18 }}
+        >
+          {useMarquee ? (
+            <div className="flex flex-col gap-2.5 py-1">
+              <Marquee speed={28} direction="left" gap="0.625rem" fade pauseOnHover>
+                {row1.map((skill) => renderCapsule(skill))}
+              </Marquee>
+              {row2.length > 0 && (
+                <Marquee speed={34} direction="left" gap="0.625rem" fade pauseOnHover>
+                  {row2.map((skill) => renderCapsule(skill))}
                 </Marquee>
-                {row2.length > 0 && (
-                  <Marquee speed={34} direction="left" gap="0.625rem" fade pauseOnHover>
-                    {row2.map((skill) => renderCapsule(skill))}
-                  </Marquee>
-                )}
-              </div>
-            ) : (
-              <div className="flex flex-wrap items-center gap-2.5 py-1">
-                {currentSkills.map((skill) => renderCapsule(skill))}
-              </div>
-            )}
-          </motion.div>
-        </AnimatePresence>
+              )}
+            </div>
+          ) : (
+            <div className="flex flex-wrap items-center gap-2.5 py-1">
+              {currentSkills.map((skill) => renderCapsule(skill))}
+            </div>
+          )}
+        </motion.div>
       </div>
     </section>
   );
