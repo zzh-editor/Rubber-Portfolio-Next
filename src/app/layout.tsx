@@ -1,15 +1,15 @@
 import type { Metadata, Viewport } from "next";
-import "@fontsource-variable/noto-sans-sc";
+import "./fonts.generated.css";
 import "./globals.css";
 import { ThemeProvider } from "@/components/ThemeProvider";
 import { THEME_INIT_SCRIPT } from "@/lib/theme";
+import { SITE_PROFILE } from "@/data/site-content";
 
 export const metadata: Metadata = {
-  title: "张壮浩",
-  description:
-    "从摄影工作室学徒到视频团队负责人，8 年内容制作与团队管理沉淀。目前为游戏留学行业视频团队负责人。",
+  title: SITE_PROFILE.name,
+  description: SITE_PROFILE.metaDescription,
   icons: {
-    icon: "/images/logo.png",
+    icon: SITE_PROFILE.avatar,
   },
 };
 
@@ -32,7 +32,7 @@ export default function RootLayout({
       <head>
         <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
       </head>
-      <body className="min-h-screen flex flex-col antialiased bg-white dark:bg-[#0C0C0C] text-neutral-900 dark:text-neutral-100 transition-colors duration-300 font-sans">
+      <body className="min-h-screen flex flex-col antialiased transition-colors duration-300 font-sans">
         <ThemeProvider>
           {children}
         </ThemeProvider>

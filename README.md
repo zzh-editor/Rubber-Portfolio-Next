@@ -10,7 +10,7 @@
 
 | 亮色模式 | 暗色模式 |
 | :---: | :---: |
-| ![Light Mode](./public/light.png) | ![Dark Mode](./public/dark.png) |
+| ![Light Mode](./docs/light.png) | ![Dark Mode](./docs/dark.png) |
 
 ---
 

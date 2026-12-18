@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useRef, useEffect } from "react";
-import { personalProfile } from "@/data/portfolio-data";
+import { SITE_PROFILE } from "@/data/site-content";
 
 export function InteractiveDayNightWindow() {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -112,7 +112,7 @@ export function InteractiveDayNightWindow() {
           ref={videoRef}
           width={1920}
           height={1080}
-          poster="/images/hero-poster.webp"
+          poster={SITE_PROFILE.heroPoster}
           aria-hidden="true"
           playsInline
           loop
@@ -120,8 +120,8 @@ export function InteractiveDayNightWindow() {
           preload="none"
           className="w-full h-full object-cover pointer-events-none"
         >
-          <source src={personalProfile.assets.heroVideoWebm} type="video/webm" />
-          <source src={personalProfile.assets.heroVideoMp4} type="video/mp4" />
+          <source src={SITE_PROFILE.heroVideoWebm} type="video/webm" />
+          <source src={SITE_PROFILE.heroVideoMp4} type="video/mp4" />
         </video>
       </div>
     </div>

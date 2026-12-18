@@ -1,83 +1,78 @@
 "use client";
 
-import {
-  createContext,
-  type ReactNode,
-  useCallback,
-  useContext,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-} from "react";
-import {
-  registerSoundSettings,
-  retainAudioContext,
-  type SoundSettingsEntry,
-} from "@/lib/audio-context";
-import type { PlayOptions, Sound } from "@/lib/sounds/engine";
-
-export interface SoundSettings {
-  enabled: boolean;
-  volume: number;
-}
-
-const SoundContext = createContext<SoundSettings & { depth: number }>({
-  enabled: true,
-  volume: 1,
-  depth: 0,
-});
-
-export function SoundProvider({
-  enabled = true,
-  volume = 1,
-  children,
-}: Partial<SoundSettings> & { children: ReactNode }) {
-  const depth = useContext(SoundContext).depth + 1;
-  const value = useMemo(() => ({ enabled, volume, depth }), [enabled, volume, depth]);
-
-  const entry = useRef<SoundSettingsEntry>({ depth, enabled, volume });
-  const registration = useRef<ReturnType<typeof registerSoundSettings> | null>(null);
-  useEffect(() => {
-    registration.current = registerSoundSettings(entry.current);
-    return () => {
-      registration.current?.release();
-      registration.current = null;
-    };
-  }, []);
-  useEffect(() => {
-    Object.assign(entry.current, { depth, enabled, volume });
-    registration.current?.update();
-  }, [depth, enabled, volume]);
-
-  return <SoundContext.Provider value={value}>{children}</SoundContext.Provider>;
-}
-
-export function useSoundSettings(): SoundSettings {
-  return useContext(SoundContext);
-}
+import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
+import { getAudioContext, retainAudioContext } from "@/lib/audio-context";
 
 export interface UseSoundOptions {
   enabled?: boolean;
   volume?: number;
+  playbackRateJitter?: number;
 }
 
-export function useSound(sound: Sound, { enabled = true, volume = 1 }: UseSoundOptions = {}) {
-  const settings = useSoundSettings();
-  const on = enabled && settings.enabled && settings.volume > 0 && volume > 0;
-  const latest = useRef({ on, volume, sound });
+const MASTER_GAIN = 0.85;
+const bufferCache = new WeakMap<BaseAudioContext, Map<string, Promise<AudioBuffer | null>>>();
+
+function loadBuffer(ctx: BaseAudioContext, src: string): Promise<AudioBuffer | null> {
+  let map = bufferCache.get(ctx);
+  if (!map) {
+    map = new Map();
+    bufferCache.set(ctx, map);
+  }
+  const existing = map.get(src);
+  if (existing) return existing;
+
+  const promise = fetch(src)
+    .then((res) => (res.ok ? res.arrayBuffer() : Promise.reject(new Error(`HTTP ${res.status}`))))
+    .then((arr) => ctx.decodeAudioData(arr))
+    .catch(() => null);
+  map.set(src, promise);
+  return promise;
+}
+
+/** 轻量静态采样播放器：首次交互按需加载 MP3 并在内存中缓存解码后的 AudioBuffer */
+export function useSound(
+  src: string,
+  { enabled = true, volume = 1, playbackRateJitter = 0.03 }: UseSoundOptions = {}
+) {
+  const latestRef = useRef({ src, enabled, volume, playbackRateJitter });
   useLayoutEffect(() => {
-    latest.current = { on, volume, sound };
+    latestRef.current = { src, enabled, volume, playbackRateJitter };
   });
 
   useEffect(() => {
-    if (!on) return;
+    if (!enabled || volume <= 0) return;
     return retainAudioContext();
-  }, [on]);
+  }, [enabled, volume]);
 
-  return useCallback((options?: PlayOptions) => {
-    const current = latest.current;
-    if (!current.on) return;
-    current.sound.play({ ...options, volume: (options?.volume ?? 1) * current.volume });
+  return useCallback((overrideVolume?: number) => {
+    const cur = latestRef.current;
+    const gainLevel = (overrideVolume ?? cur.volume) * MASTER_GAIN;
+    if (!cur.enabled || gainLevel <= 0) return;
+
+    const ctx = getAudioContext();
+    if (!ctx) return;
+
+    const startPlay = async () => {
+      const t0 = performance.now();
+      if (ctx.state !== "running") {
+        await ctx.resume().catch(() => undefined);
+      }
+      if (ctx.state !== "running" || performance.now() - t0 > 350) return;
+
+      const buffer = await loadBuffer(ctx, cur.src);
+      if (!buffer || ctx.state !== "running") return;
+
+      const source = ctx.createBufferSource();
+      source.buffer = buffer;
+      if (cur.playbackRateJitter > 0) {
+        source.playbackRate.value = 1 + (Math.random() * 2 - 1) * cur.playbackRateJitter;
+      }
+      const gain = ctx.createGain();
+      gain.gain.value = gainLevel;
+      source.connect(gain).connect(ctx.destination);
+      source.start();
+    };
+
+    void startPlay();
   }, []);
 }

@@ -17,6 +17,9 @@
 /.next/
 /out/
 
+# generated media assets (built into public/media by scripts/build-media.mjs)
+/public/media/
+
 # production
 /build
 

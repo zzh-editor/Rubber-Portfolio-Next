@@ -1,5 +1,7 @@
 export type ThemeMode = "light" | "dark";
 
+export const THEME_TRANSITION_MS = 700;
+
 /**
  * 按设备本地时间返回默认主题：
  * 08:00 - 18:00（含）为日间模式，18:01 - 次日 07:59 为夜间模式。

@@ -1,17 +1,27 @@
 "use client";
 
-import React, { useState, useEffect, useRef, useId, useCallback } from "react";
+import React, {
+  useState,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useId,
+  useCallback,
+  useMemo,
+} from "react";
 import dynamic from "next/dynamic";
 import Image from "next/image";
 import { motion, useReducedMotion, useMotionValue, animate } from "motion/react";
 import { Download } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useSound } from "@/lib/sound";
-import { paperUnfoldSound, paperCrumpleSound } from "@/lib/sounds/paper";
-import {
-  computePaperStageLayout,
-  type CrumpledPaperStageHandle,
-  type PaperStageLayout,
+import { useTheme } from "@/components/ThemeProvider";
+import { getSharedPaperTextures } from "@/lib/paper-texture";
+import { ModalShell } from "@/components/ui/modal-shell";
+import { SITE_PROFILE, SOCIAL_LINKS } from "@/data/site-content";
+import type {
+  CrumpledPaperStageHandle,
+  PaperStageRect,
 } from "@/components/ui/crumpled-ball-3d";
 
 const CrumpledPaperStage = dynamic(
@@ -19,68 +29,47 @@ const CrumpledPaperStage = dynamic(
   { ssr: false }
 );
 
-interface SocialItem {
-  id: string;
-  name: string;
-  icon: string;
-  url?: string;
-  isCopy?: boolean;
-  copyValue?: string;
-}
+type SheetPhase = "collapsed" | "unfolding" | "open" | "crumpling";
 
-const socialList: SocialItem[] = [
-  {
-    id: "xiaohongshu",
-    name: "小红书",
-    icon: "/images/social/小红书.svg",
-    url: "https://xhslink.com/m/4VPfg578D0t",
-  },
-  {
-    id: "bilibili",
-    name: "Bilibili",
-    icon: "/images/social/哔哩哔哩.svg",
-    url: "https://space.bilibili.com/1516012",
-  },
-  {
-    id: "instagram",
-    name: "Instagram",
-    icon: "/images/social/instagram.svg",
-    url: "https://www.instagram.com/zzh.editor/",
-  },
-  {
-    id: "wechat",
-    name: "微信",
-    icon: "/images/social/weixin_mw.svg",
-    isCopy: true,
-    copyValue: "Rubber_WeChat_ID",
-  },
-];
+/** 同帧计算 WebGL 3D 纸张与顶层 CSS 纸张卡片的平滑重叠不透明度（零闪顿交接） */
+function applyCardHandoffOpacity(el: HTMLElement | null, t: number) {
+  if (!el) return;
+  const u = Math.max(0, Math.min(1, (t - 0.72) / 0.28));
+  const alpha = u * u * (3 - 2 * u);
+  el.style.opacity = alpha.toFixed(4);
+}
 
 export function CrumpledPaperFooter() {
   const [isVisible, setIsVisible] = useState(false);
   const [hasRevealedOnce, setHasRevealedOnce] = useState(false);
-  const [isOpen, setIsOpen] = useState(false);
+  const [phase, setPhase] = useState<SheetPhase>("collapsed");
   const [copiedWeChat, setCopiedWeChat] = useState(false);
   const [webglOk, setWebglOk] = useState(true);
-  const [stageLayout, setStageLayout] = useState<PaperStageLayout | null>(null);
+  const { resolvedTheme } = useTheme();
+  const isDark = resolvedTheme === "dark";
+
+  const paperTextures = useMemo(() => {
+    if (!hasRevealedOnce || typeof document === "undefined") return null;
+    return getSharedPaperTextures();
+  }, [hasRevealedOnce]);
+  const activePaperTexUrl = paperTextures ? (isDark ? paperTextures.darkUrl : paperTextures.lightUrl) : undefined;
 
   const shouldReduceMotion = useReducedMotion();
-  const contactDialogRef = useRef<HTMLDialogElement>(null);
+  const sheetPanelRef = useRef<HTMLDivElement>(null);
+  const lastRectRef = useRef<PaperStageRect | null>(null);
+  const copyTimerRef = useRef<number | undefined>(undefined);
   const stageHandleRef = useRef<CrumpledPaperStageHandle | null>(null);
-  const pressedOutsideRef = useRef(false);
   const contactTitleId = useId();
 
   const tiltX = useMotionValue(0);
   const tiltY = useMotionValue(0);
 
-  const playUnfold = useSound(paperUnfoldSound);
-  const playCrumple = useSound(paperCrumpleSound);
-  const prevOpenRef = useRef(false);
+  const playUnfold = useSound("/sounds/paper-unfold.mp3");
+  const playCrumple = useSound("/sounds/paper-crumple.mp3");
 
-  // 使用 IntersectionObserver 检测底部技能/开源板块，到达时滚入纸团并按需加载 WebGL 舞台
+  // 监测底部技能板块，到达时滚入纸团并按需加载 WebGL 舞台
   useEffect(() => {
-    const targetEl =
-      document.getElementById("skills") || document.getElementById("opensource");
+    const targetEl = document.getElementById("skills");
     if (!targetEl) return;
 
     const observer = new IntersectionObserver(
@@ -89,110 +78,180 @@ export function CrumpledPaperFooter() {
         setIsVisible(shouldShow);
         if (shouldShow) {
           setHasRevealedOnce(true);
-          setStageLayout(computePaperStageLayout(window.innerWidth, window.innerHeight));
         } else {
-          setIsOpen(false);
+          stageHandleRef.current?.resetBall();
+          setPhase("collapsed");
         }
       },
       { rootMargin: "0px 0px -10% 0px", threshold: 0 }
     );
 
     observer.observe(targetEl);
-    return () => observer.disconnect();
-  }, []);
 
-  // 窗口缩放时保持降级布局参数与 WebGL 舞台同步
-  useEffect(() => {
-    const onResize = () => {
-      setStageLayout(computePaperStageLayout(window.innerWidth, window.innerHeight));
+    const prefetch = () => {
+      void import("@/components/ui/crumpled-ball-3d");
     };
-    window.addEventListener("resize", onResize, { passive: true });
-    return () => window.removeEventListener("resize", onResize);
+    const win = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    let timerId: number | undefined;
+    let idleId: number | undefined;
+    if (typeof win.requestIdleCallback === "function") {
+      idleId = win.requestIdleCallback(prefetch, { timeout: 2000 });
+    } else {
+      timerId = window.setTimeout(prefetch, 1200);
+    }
+
+    return () => {
+      observer.disconnect();
+      if (idleId !== undefined && typeof win.cancelIdleCallback === "function") {
+        win.cancelIdleCallback(idleId);
+      }
+      if (timerId !== undefined) window.clearTimeout(timerId);
+    };
   }, []);
 
-  // 同步原生 <dialog> 模态开关状态
+  // 关闭时清理复制定时器；画廊或视频弹窗开启时收起信笺避免双模态叠加
   useEffect(() => {
-    const dialog = contactDialogRef.current;
-    if (!dialog) return;
-    if (isOpen) {
-      if (!dialog.open) {
-        dialog.showModal();
+    const handleGalleryVisibility = (e: Event) => {
+      const customEvent = e as CustomEvent<{ isOpen?: boolean }>;
+      if (customEvent.detail?.isOpen) {
+        stageHandleRef.current?.resetBall();
+        setPhase("collapsed");
       }
-    } else if (dialog.open) {
-      dialog.close();
-    }
-  }, [isOpen]);
+    };
+    window.addEventListener("gallery-visibility-change", handleGalleryVisibility);
+    return () => {
+      window.removeEventListener("gallery-visibility-change", handleGalleryVisibility);
+      if (copyTimerRef.current !== undefined) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
 
-  // 仅在联系信笺收起（揉搓成团）时触发揉纸音效；展开音效由点击手势直接触发
+  const resetTilt = useCallback(() => {
+    animate(tiltX, 0, { duration: 0.45, ease: "easeOut" });
+    animate(tiltY, 0, { duration: 0.45, ease: "easeOut" });
+  }, [tiltX, tiltY]);
+
+  const handleSheetPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.pointerType !== "mouse" || shouldReduceMotion || phase !== "open") return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    const nx = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+    const ny = ((e.clientY - rect.top) / rect.height) * 2 - 1;
+    animate(tiltX, -ny * 2.5, { duration: 0.45, ease: "easeOut" });
+    animate(tiltY, nx * 3.1, { duration: 0.45, ease: "easeOut" });
+  };
+
+  // 实时跟踪打开后的自适应棉纸卡片屏幕坐标，供关闭揉纸过渡对齐使用
   useEffect(() => {
-    if (prevOpenRef.current && !isOpen) {
-      playCrumple();
+    if (phase !== "open" && phase !== "unfolding") return;
+    const measure = () => {
+      const r = sheetPanelRef.current?.getBoundingClientRect();
+      if (r && r.width > 0 && r.height > 0) {
+        lastRectRef.current = { left: r.left, top: r.top, width: r.width, height: r.height };
+      }
+    };
+    measure();
+    window.addEventListener("resize", measure, { passive: true });
+    return () => window.removeEventListener("resize", measure);
+  }, [phase]);
+
+  // 展开过渡启动：测量刚挂载的自适应 CSS 卡片矩形，交由 WebGL 纸面同帧重叠展平并无缝交接
+  useLayoutEffect(() => {
+    if (phase !== "unfolding") return;
+    const el = sheetPanelRef.current;
+    const r = el?.getBoundingClientRect();
+    if (!r || r.width <= 0 || r.height <= 0 || !stageHandleRef.current || !webglOk || shouldReduceMotion) {
+      if (el) el.style.opacity = "1";
+      queueMicrotask(() => setPhase("open"));
+      return;
     }
-    prevOpenRef.current = isOpen;
-  }, [isOpen, playCrumple]);
+    const rect: PaperStageRect = { left: r.left, top: r.top, width: r.width, height: r.height };
+    lastRectRef.current = rect;
+    applyCardHandoffOpacity(el, 0);
+    stageHandleRef.current.unfoldTo(
+      rect,
+      (t) => applyCardHandoffOpacity(sheetPanelRef.current, t),
+      () => {
+        setPhase((cur) => (cur === "unfolding" ? "open" : cur));
+      }
+    );
+  }, [phase, webglOk, shouldReduceMotion]);
+
+  const handleOpenSheet = () => {
+    playUnfold();
+    if (!webglOk || shouldReduceMotion) {
+      setPhase("open");
+    } else {
+      setPhase("unfolding");
+    }
+  };
+
+  const handleRequestClose = useCallback(() => {
+    if (phase === "collapsed" || phase === "crumpling") return;
+    resetTilt();
+
+    const r = sheetPanelRef.current?.getBoundingClientRect();
+    const rect =
+      r && r.width > 0 && r.height > 0
+        ? { left: r.left, top: r.top, width: r.width, height: r.height }
+        : lastRectRef.current;
+
+    if (!webglOk || shouldReduceMotion || !stageHandleRef.current || !rect) {
+      setPhase("collapsed");
+      return;
+    }
+
+    playCrumple();
+    setPhase("crumpling");
+    stageHandleRef.current.crumpleFrom(
+      rect,
+      (t) => applyCardHandoffOpacity(sheetPanelRef.current, t),
+      () => {
+        setPhase("collapsed");
+      }
+    );
+  }, [phase, webglOk, shouldReduceMotion, resetTilt, playCrumple]);
 
   const handleCopyWeChat = async (val?: string) => {
     if (!val) return;
     try {
       await navigator.clipboard.writeText(val);
       setCopiedWeChat(true);
-      setTimeout(() => setCopiedWeChat(false), 2400);
+      if (copyTimerRef.current !== undefined) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = window.setTimeout(() => {
+        setCopiedWeChat(false);
+        copyTimerRef.current = undefined;
+      }, 2400);
     } catch {
       // 容错兜底
     }
   };
 
-  const resetTilt = useCallback(() => {
-    stageHandleRef.current?.tilt(0, 0);
-    animate(tiltX, 0, { duration: 0.45, ease: "easeOut" });
-    animate(tiltY, 0, { duration: 0.45, ease: "easeOut" });
-  }, [tiltX, tiltY]);
-
-  const handleSheetPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (e.pointerType !== "mouse" || shouldReduceMotion || !webglOk) return;
-    const rect = e.currentTarget.getBoundingClientRect();
-    if (rect.width <= 0 || rect.height <= 0) return;
-    const nx = ((e.clientX - rect.left) / rect.width) * 2 - 1;
-    const ny = ((e.clientY - rect.top) / rect.height) * 2 - 1;
-    stageHandleRef.current?.tilt(nx, ny);
-    animate(tiltX, -ny * 2.5, { duration: 0.45, ease: "easeOut" });
-    animate(tiltY, nx * 3.1, { duration: 0.45, ease: "easeOut" });
-  };
-
-  const isOutsideDialog = (e: React.PointerEvent<HTMLDialogElement>, dialog: HTMLDialogElement) => {
-    const r = dialog.getBoundingClientRect();
-    return (
-      e.clientX < r.left ||
-      e.clientX > r.right ||
-      e.clientY < r.top ||
-      e.clientY > r.bottom
-    );
-  };
-
-  const avatarTopClearance = 36;
-  const fallbackSheetStyle = stageLayout
-    ? {
-        left: `${stageLayout.openX - stageLayout.sheetW / 2}px`,
-        top: `${Math.max(8, stageLayout.openY - stageLayout.sheetH / 2 - avatarTopClearance)}px`,
-        width: `${stageLayout.sheetW}px`,
-        height: `${stageLayout.sheetH + avatarTopClearance}px`,
-      }
-    : undefined;
-
-  const isFlatFallback = !webglOk || !!shouldReduceMotion;
+  const isDialogMounted = phase !== "collapsed";
+  const isBackdropActive = phase === "unfolding" || phase === "open";
+  const isInstantFlat = !webglOk || !!shouldReduceMotion;
 
   return (
     <>
-      {/* 1. 背景压暗遮罩：位于页面内容（含 z-30 主题切换）之上、WebGL 3D 纸张舞台之下 */}
+      {/* 1. 背景压暗遮罩 */}
       <motion.div
         aria-hidden="true"
         initial={false}
-        animate={isOpen ? { opacity: 1 } : { opacity: 0 }}
-        transition={{ duration: shouldReduceMotion ? 0.14 : isOpen ? 0.42 : 0.55, ease: "easeOut" }}
+        animate={{ opacity: isBackdropActive ? 1 : 0 }}
+        transition={{
+          duration: shouldReduceMotion ? 0.14 : isBackdropActive ? 0.36 : 0.48,
+          ease: "easeOut",
+        }}
         className="fixed inset-0 z-40 pointer-events-none bg-black/48 dark:bg-black/72 backdrop-blur-[2px]"
       />
 
-      {/* 2. 全屏 3D 纸团与展开信笺 WebGL 舞台 */}
+      {/* 2. 全屏 WebGL 3D 纸团舞台（仅在纸团停驻及展平/揉拢过渡时绘制） */}
       {hasRevealedOnce && (
         <div
           aria-hidden="true"
@@ -200,79 +259,58 @@ export function CrumpledPaperFooter() {
         >
           <CrumpledPaperStage
             isVisible={isVisible}
-            isOpen={isOpen}
+            isDark={isDark}
+            isCardOpen={phase === "open"}
             reducedMotion={!!shouldReduceMotion}
             stageHandleRef={stageHandleRef}
-            onLayoutChange={setStageLayout}
             onWebGLStatus={setWebglOk}
             className="size-full"
           />
         </div>
       )}
 
-      {/* 3. 右下角隐形交互热区（精准重合 3D 纸团停驻位置）；WebGL 不可用时提供简化纸球兜底外观 */}
+      {/* 3. 右下角交互热区（精准覆盖 3D 纸团） */}
       <button
         type="button"
-        onClick={() => {
-          if (!stageLayout) {
-            setStageLayout(computePaperStageLayout(window.innerWidth, window.innerHeight));
-          }
-          playUnfold();
-          setIsOpen(true);
-        }}
+        onClick={handleOpenSheet}
         aria-label="展开联系方式与个人信息"
-        aria-hidden={!isVisible || isOpen}
-        tabIndex={isVisible && !isOpen ? 0 : -1}
+        aria-hidden={!isVisible || phase !== "collapsed"}
+        tabIndex={isVisible && phase === "collapsed" ? 0 : -1}
         className={cn(
           "fixed bottom-6 right-5 sm:right-8 z-[46] size-20 sm:size-[68px] rounded-full select-none transition-transform duration-300",
           "focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-blue-600 dark:focus-visible:outline-blue-400",
-          !webglOk && "bg-[#f6f3eb] border border-stone-300 shadow-lg",
-          isVisible && !isOpen
+          !webglOk &&
+            "bg-[#f5f1e6] dark:bg-[#be9b74] border border-stone-300 dark:border-[#e6c7a2]/50 shadow-lg",
+          isVisible && phase === "collapsed"
             ? "pointer-events-auto cursor-pointer hover:scale-105 active:scale-95"
             : "pointer-events-none opacity-0"
         )}
       />
 
-      {/* 4. 原生模态 <dialog>：在展开后的 3D 信笺纸面上呈现联系内容 */}
-      <dialog
-        ref={contactDialogRef}
-        {...({ closedby: "any" } as Record<string, string>)}
-        aria-labelledby={contactTitleId}
-        style={fallbackSheetStyle}
-        onClose={() => {
-          resetTilt();
-          setIsOpen(false);
+      {/* 4. 方案 A 自适应高度纯 CSS 手工纸卡片模态（与 WebGL 同帧重叠交接，暗色自动切换高对比褐色牛皮纸） */}
+      <ModalShell
+        open={isDialogMounted}
+        onRequestClose={handleRequestClose}
+        onOpenChange={(open) => {
+          if (!open) handleRequestClose();
         }}
-        onPointerDown={(e) => {
-          if (!("closedBy" in HTMLDialogElement.prototype)) {
-            pressedOutsideRef.current = isOutsideDialog(e, e.currentTarget);
-          }
-        }}
-        onPointerUp={(e) => {
-          if (
-            !("closedBy" in HTMLDialogElement.prototype) &&
-            pressedOutsideRef.current &&
-            isOutsideDialog(e, e.currentTarget)
-          ) {
-            setIsOpen(false);
-          }
-          pressedOutsideRef.current = false;
-        }}
-        className="fixed m-0 border-0 bg-transparent p-0 pt-9 overflow-visible max-w-none max-h-none open:block backdrop:bg-transparent"
+        ariaLabelledBy={contactTitleId}
+        initialFocusRef={sheetPanelRef}
+        className="fixed inset-auto bottom-[max(1.5rem,env(safe-area-inset-bottom))] min-[370px]:bottom-9 sm:bottom-6 right-3 min-[370px]:right-5 sm:right-8 m-0 border-0 bg-transparent p-0 pt-9 overflow-visible max-w-none max-h-none open:block backdrop:bg-transparent"
       >
-        {isOpen && (
+        {isDialogMounted && (
           <motion.div
-            initial={{ opacity: 0, scale: isFlatFallback ? 0.94 : 0.97 }}
-            animate={{ opacity: 1, scale: 1 }}
-            transition={{
-              delay: isFlatFallback ? 0 : 0.42,
-              duration: isFlatFallback ? 0.16 : 0.34,
-              ease: [0.22, 1, 0.36, 1],
-            }}
+            ref={sheetPanelRef}
+            tabIndex={-1}
             style={
-              isFlatFallback
-                ? undefined
+              isInstantFlat
+                ? {
+                    opacity: 1,
+                    backgroundImage: activePaperTexUrl ? `url(${activePaperTexUrl})` : undefined,
+                  }
                 : {
+                    opacity: phase === "open" ? 1 : 0,
+                    backgroundImage: activePaperTexUrl ? `url(${activePaperTexUrl})` : undefined,
                     rotateX: tiltX,
                     rotateY: tiltY,
                     transformPerspective: 900,
@@ -281,15 +319,18 @@ export function CrumpledPaperFooter() {
             onPointerMove={handleSheetPointerMove}
             onPointerLeave={resetTilt}
             className={cn(
-              "relative size-full p-4 min-[370px]:p-5 sm:p-6 flex flex-col font-sans select-none",
-              isFlatFallback &&
-                "rounded-[3px] bg-[#f6f3eb] border border-stone-300/80 shadow-[0_20px_50px_rgba(0,0,0,0.35)]"
+              "relative w-[min(348px,calc(100vw-24px))] min-[370px]:w-[min(348px,calc(100vw-40px))] h-auto p-4 min-[370px]:p-5 sm:p-6 flex flex-col font-sans select-none outline-none rounded-[3px] bg-cover bg-center",
+              "bg-[#f5f1e6] dark:bg-[#be9b74]",
+              "border border-stone-900/12 dark:border-[#e6c7a2]/35",
+              "shadow-[0_20px_50px_rgba(0,0,0,0.34),0_2px_8px_rgba(0,0,0,0.12)]",
+              "dark:shadow-[inset_0_1px_0_rgba(255,236,210,0.28),0_24px_56px_rgba(0,0,0,0.72),0_2px_10px_rgba(0,0,0,0.4)]",
+              phase === "crumpling" && "pointer-events-none"
             )}
           >
-            {/* 头像 logo.png：右边缘对齐信笺内容边缘，一半透出纸张上缘 */}
-            <div className="absolute -top-7 min-[370px]:-top-8 sm:-top-9 right-4 min-[370px]:right-5 sm:right-6 size-14 min-[370px]:size-16 sm:size-18 rounded-full border-2 border-[#f6f3eb] shadow-md ring-1 ring-stone-900/10 overflow-hidden bg-white z-20 pointer-events-none">
+            {/* 头像：右边缘对齐卡片内容右边距，一半透出纸张上缘 */}
+            <div className="absolute -top-8 sm:-top-9 right-5 sm:right-6 size-16 sm:size-18 rounded-full border-2 border-[#f5f1e6] dark:border-[#be9b74] shadow-md ring-1 ring-stone-900/10 dark:ring-[#2b1a0c]/20 overflow-hidden bg-white z-20">
               <Image
-                src="/images/logo.png"
+                src={SITE_PROFILE.avatar}
                 alt=""
                 width={72}
                 height={72}
@@ -298,45 +339,46 @@ export function CrumpledPaperFooter() {
               />
             </div>
 
-            {/* 姓名、职位与 MAIL / PHONE */}
-            <div className="pt-0.5 min-[370px]:pt-1 pr-16 min-[370px]:pr-20">
+            {/* 姓名与职位 */}
+            <div className="pt-1 pr-20">
               <h1
                 id={contactTitleId}
-                className="text-lg min-[370px]:text-xl leading-tight font-bold tracking-tight text-stone-900"
+                className="text-xl leading-tight font-bold tracking-tight text-stone-900 dark:text-[#180f08]"
               >
-                张壮浩
+                {SITE_PROFILE.name}
               </h1>
-              <p className="text-xs text-stone-600 mt-0.5">视频团队负责人</p>
+              <p className="text-xs text-stone-600 dark:text-[#3d2614] mt-0.5">{SITE_PROFILE.role}</p>
             </div>
 
-            <div className="mt-2.5 min-[370px]:mt-4 sm:mt-5 space-y-1.5 min-[370px]:space-y-2.5 font-mono text-[11px] min-[370px]:text-xs select-text">
-              <div className="flex items-center justify-between border-b border-stone-900/12 pb-1.5 min-[370px]:pb-2">
-                <span className="text-[0.6875rem] font-semibold tracking-wider text-stone-600 uppercase select-none">
+            {/* 邮箱与电话 */}
+            <div className="mt-4 sm:mt-5 space-y-2.5 font-mono text-xs select-text">
+              <div className="flex items-center justify-between gap-2 border-b border-stone-900/12 dark:border-[#2b1a0c]/18 pb-2">
+                <span className="text-[0.6875rem] font-semibold tracking-wider text-stone-600 dark:text-[#3d2614] uppercase select-none shrink-0">
                   MAIL
                 </span>
                 <a
-                  href="mailto:zzh.editor@gmail.com"
-                  className="text-stone-900 hover:text-blue-700 transition-colors font-medium rounded-xs focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
+                  href={`mailto:${SITE_PROFILE.email}`}
+                  className="text-stone-900 dark:text-[#1a1008] hover:text-blue-700 dark:hover:text-[#6e2f07] transition-colors font-medium truncate rounded-xs focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 dark:focus-visible:outline-[#21140a]"
                 >
-                  zzh.editor@gmail.com
+                  {SITE_PROFILE.email}
                 </a>
               </div>
-              <div className="flex items-center justify-between border-b border-stone-900/12 pb-1.5 min-[370px]:pb-2 pt-0.5">
-                <span className="text-[0.6875rem] font-semibold tracking-wider text-stone-600 uppercase select-none">
+              <div className="flex items-center justify-between gap-2 border-b border-stone-900/12 dark:border-[#2b1a0c]/18 pb-2 pt-0.5">
+                <span className="text-[0.6875rem] font-semibold tracking-wider text-stone-600 dark:text-[#3d2614] uppercase select-none shrink-0">
                   PHONE
                 </span>
                 <a
-                  href="tel:+8619042941411"
-                  className="text-stone-900 hover:text-blue-700 transition-colors font-medium tabular-nums rounded-xs focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
+                  href={`tel:${SITE_PROFILE.phone}`}
+                  className="text-stone-900 dark:text-[#1a1008] hover:text-blue-700 dark:hover:text-[#6e2f07] transition-colors font-medium tabular-nums rounded-xs focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 dark:focus-visible:outline-[#21140a]"
                 >
-                  +8619042941411
+                  {SITE_PROFILE.phone}
                 </a>
               </div>
             </div>
 
-            {/* 社交图标与下载简历 */}
-            <div className="mt-2.5 min-[370px]:mt-4 flex items-center justify-around py-0.5 min-[370px]:py-1">
-              {socialList.map((social) => {
+            {/* 社交图标 */}
+            <div className="mt-4 flex items-center justify-around py-1">
+              {SOCIAL_LINKS.map((social) => {
                 if (social.isCopy) {
                   return (
                     <button
@@ -345,21 +387,21 @@ export function CrumpledPaperFooter() {
                       onClick={() => handleCopyWeChat(social.copyValue)}
                       aria-label="复制微信号"
                       title="点击复制微信"
-                      className="p-2 min-[370px]:p-2.5 rounded-lg transition-transform duration-200 hover:scale-125 active:scale-95 cursor-pointer relative focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
+                      className="p-2 min-[370px]:p-2.5 rounded-lg transition-transform duration-200 hover:scale-125 active:scale-95 cursor-pointer relative focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 dark:focus-visible:outline-[#21140a]"
                     >
                       <Image
                         src={social.icon}
                         alt=""
                         width={24}
                         height={24}
-                        className="size-6 object-contain"
+                        className="size-6 object-contain dark:drop-shadow-[0_1px_2px_rgba(28,16,6,0.18)]"
                         unoptimized
                       />
                       {copiedWeChat && (
                         <span
                           role="status"
                           aria-live="polite"
-                          className="absolute -top-7 left-1/2 -translate-x-1/2 px-2 py-0.5 rounded text-[0.625rem] font-medium bg-blue-600 text-white whitespace-nowrap shadow-sm pointer-events-none"
+                          className="absolute -top-7 left-1/2 -translate-x-1/2 px-2 py-0.5 rounded text-[0.625rem] font-medium bg-blue-600 dark:bg-[#1f140b] text-white dark:text-[#faf2e6] whitespace-nowrap shadow-sm pointer-events-none"
                         >
                           微信号已复制
                         </span>
@@ -376,14 +418,14 @@ export function CrumpledPaperFooter() {
                     rel="noopener noreferrer"
                     aria-label={`访问 ${social.name}`}
                     title={social.name}
-                    className="p-2 min-[370px]:p-2.5 rounded-lg transition-transform duration-200 hover:scale-125 active:scale-95 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
+                    className="p-2 min-[370px]:p-2.5 rounded-lg transition-transform duration-200 hover:scale-125 active:scale-95 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 dark:focus-visible:outline-[#21140a]"
                   >
                     <Image
                       src={social.icon}
                       alt=""
                       width={24}
                       height={24}
-                      className="size-6 object-contain"
+                      className="size-6 object-contain dark:drop-shadow-[0_1px_2px_rgba(28,16,6,0.18)]"
                       unoptimized
                     />
                   </a>
@@ -391,11 +433,12 @@ export function CrumpledPaperFooter() {
               })}
             </div>
 
-            <div className="mt-2.5 min-[370px]:mt-4">
+            {/* 下载简历按钮 */}
+            <div className="mt-4">
               <a
-                href="/Rubber-Resume.pdf"
-                download="张壮浩-个人简历.pdf"
-                className="w-full flex items-center justify-center gap-2 py-2 min-[370px]:py-2.5 px-4 rounded-xl bg-stone-900 text-[#faf8f5] hover:bg-stone-800 transition-colors text-xs font-medium shadow-xs focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
+                href={SITE_PROFILE.resume.pdfPath}
+                download={SITE_PROFILE.resume.downloadFilename}
+                className="w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-stone-900 text-[#faf8f5] hover:bg-stone-800 dark:bg-[#1f140b] dark:text-[#f8f0e4] dark:hover:bg-[#2c1d11] transition-colors text-xs font-medium shadow-xs focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 dark:focus-visible:outline-[#21140a]"
               >
                 <Download className="size-3.5" aria-hidden="true" />
                 <span>下载简历 (PDF)</span>
@@ -403,7 +446,7 @@ export function CrumpledPaperFooter() {
             </div>
           </motion.div>
         )}
-      </dialog>
+      </ModalShell>
     </>
   );
 }

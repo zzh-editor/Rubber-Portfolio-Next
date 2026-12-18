@@ -3,38 +3,42 @@
 import * as React from "react";
 import * as THREE from "three";
 import gsap from "gsap";
+import { createCrumpleFieldParams, getSharedPaperTextures } from "@/lib/paper-texture";
 
-export const SHEET_ASPECT = 348 / 318;
-const CW = 1000;
-const CH = 914;
+const SHEET_ASPECT = 348 / 318;
 
-export interface PaperStageLayout {
-  compact: boolean;
-  ballSize: number;
-  ballX: number;
-  ballY: number;
-  sheetW: number;
-  sheetH: number;
-  openX: number;
-  openY: number;
+export interface PaperStageRect {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
 }
 
 export interface CrumpledPaperStageHandle {
-  tilt: (nx: number, ny: number) => void;
+  unfoldTo: (
+    rect: PaperStageRect,
+    onProgress?: (t: number) => void,
+    onSettled?: () => void
+  ) => void;
+  crumpleFrom: (
+    rect: PaperStageRect,
+    onProgress?: (t: number) => void,
+    onSettled?: () => void
+  ) => void;
+  resetBall: () => void;
 }
 
 export interface CrumpledPaperStageProps {
   isVisible: boolean;
-  isOpen: boolean;
+  isDark?: boolean;
+  isCardOpen?: boolean;
   reducedMotion?: boolean;
   stageHandleRef?: React.MutableRefObject<CrumpledPaperStageHandle | null>;
-  onLayoutChange?: (layout: PaperStageLayout) => void;
   onWebGLStatus?: (ok: boolean) => void;
   className?: string;
 }
 
-/** 根据当前视口尺寸计算纸团停驻点与展开信纸矩形区域 */
-export function computePaperStageLayout(W: number, H: number): PaperStageLayout {
+function computeBallLayout(W: number, H: number) {
   const safeW = Math.max(W, 1);
   const safeH = Math.max(H, 1);
   const compact = safeW < 640;
@@ -42,25 +46,7 @@ export function computePaperStageLayout(W: number, H: number): PaperStageLayout 
   const rightInset = compact ? 20 : 32;
   const ballX = safeW - rightInset - ballSize / 2;
   const ballY = safeH - 24 - ballSize / 2;
-
-  const mx = safeW < 370 ? 12 : 20;
-  const mt = 56;
-  const mb = 24;
-
-  let sheetW = Math.min(348, Math.max(240, safeW - mx * 2));
-  let sheetH = sheetW / SHEET_ASPECT;
-  const maxH = Math.max(260, safeH - mt - mb);
-  if (sheetH > maxH) {
-    sheetH = maxH;
-    sheetW = sheetH * SHEET_ASPECT;
-  }
-
-  const openBottomInset = compact ? 36 : 24;
-  const sheetRightInset = safeW < 370 ? mx : rightInset;
-  const openX = Math.max(mx + sheetW / 2, safeW - sheetRightInset - sheetW / 2);
-  const openY = Math.max(mt + sheetH / 2, safeH - openBottomInset - sheetH / 2);
-
-  return { compact, ballSize, ballX, ballY, sheetW, sheetH, openX, openY };
+  return { ballSize, ballX, ballY };
 }
 
 function mulberry(seed: number) {
@@ -74,105 +60,6 @@ function mulberry(seed: number) {
   };
 }
 
-let grainTile: HTMLCanvasElement | null = null;
-function grain() {
-  if (grainTile) return grainTile;
-  const c = document.createElement("canvas");
-  c.width = c.height = 256;
-  const g = c.getContext("2d")!;
-  const img = g.createImageData(256, 256);
-  const r = mulberry(11);
-  for (let i = 0; i < img.data.length; i += 4) {
-    const v = 128 + (r() - 0.5) * 90;
-    img.data[i] = img.data[i + 1] = img.data[i + 2] = v;
-    img.data[i + 3] = 255;
-  }
-  g.putImageData(img, 0, 0);
-  grainTile = c;
-  return c;
-}
-
-function paperBase(ctx: CanvasRenderingContext2D, color: string, seed: number, fibre = 1) {
-  const r = mulberry(seed);
-  ctx.fillStyle = color;
-  ctx.fillRect(0, 0, CW, CH);
-
-  const blot = document.createElement("canvas");
-  blot.width = 14;
-  blot.height = 18;
-  const b = blot.getContext("2d")!;
-  for (let y = 0; y < 18; y++) {
-    for (let x = 0; x < 14; x++) {
-      const v = Math.round(118 + r() * 54);
-      b.fillStyle = `rgb(${v},${v - 5},${v - 14})`;
-      b.fillRect(x, y, 1, 1);
-    }
-  }
-  ctx.save();
-  ctx.globalAlpha = 0.055 * fibre;
-  ctx.globalCompositeOperation = "multiply";
-  ctx.imageSmoothingEnabled = true;
-  ctx.drawImage(blot, 0, 0, CW, CH);
-  ctx.restore();
-
-  ctx.save();
-  ctx.globalAlpha = 0.065;
-  ctx.globalCompositeOperation = "overlay";
-  ctx.fillStyle = ctx.createPattern(grain(), "repeat")!;
-  ctx.fillRect(0, 0, CW, CH);
-  ctx.restore();
-
-  ctx.save();
-  ctx.lineCap = "round";
-  for (let i = 0; i < 480 * fibre; i++) {
-    const x = r() * CW;
-    const y = r() * CH;
-    const a = r() * Math.PI * 2;
-    const l = 6 + r() * 24;
-    ctx.strokeStyle =
-      r() < 0.5
-        ? `rgba(120,100,72,${0.045 + r() * 0.055})`
-        : `rgba(255,255,255,${0.12 + r() * 0.12})`;
-    ctx.lineWidth = 0.6 + r() * 0.75;
-    ctx.beginPath();
-    ctx.moveTo(x, y);
-    ctx.quadraticCurveTo(
-      x + Math.cos(a + 0.6) * l * 0.5,
-      y + Math.sin(a + 0.6) * l * 0.5,
-      x + Math.cos(a) * l,
-      y + Math.sin(a) * l
-    );
-    ctx.stroke();
-  }
-  ctx.restore();
-
-  const edge = (
-    x0: number,
-    y0: number,
-    x1: number,
-    y1: number,
-    rx: number,
-    ry: number,
-    rw: number,
-    rh: number
-  ) => {
-    const g = ctx.createLinearGradient(x0, y0, x1, y1);
-    g.addColorStop(0, "rgba(105,88,62,0.11)");
-    g.addColorStop(1, "rgba(105,88,62,0)");
-    ctx.fillStyle = g;
-    ctx.fillRect(rx, ry, rw, rh);
-  };
-  edge(0, 0, 24, 0, 0, 0, 24, CH);
-  edge(CW, 0, CW - 24, 0, CW - 24, 0, 24, CH);
-  edge(0, 0, 0, 24, 0, 0, CW, 24);
-  edge(0, CH, 0, CH - 24, 0, CH - 24, CW, 24);
-}
-
-/** 生成纯手工棉纸纹理（保留自然纸纤维、微晕染与折痕光影，无内圈框线与横纹） */
-function paintStationeryPaper(ctx: CanvasRenderingContext2D, seed: number) {
-  paperBase(ctx, "#f6f3eb", seed, 0.95);
-}
-
 const SEG_X = 88;
 const SEG_Y = 110;
 const HALF_DIAG = Math.hypot(SHEET_ASPECT / 2, 0.5);
@@ -183,31 +70,9 @@ function crumpleGeometry(seed: number) {
   const g = new THREE.PlaneGeometry(SHEET_ASPECT, 1, SEG_X, SEG_Y);
   const pos = g.attributes.position;
   const n = pos.count;
-  const r = mulberry(seed);
+  const { folds, ridges, nextRand: r } = createCrumpleFieldParams(seed, SHEET_ASPECT);
   const hx = SHEET_ASPECT / 2;
   const hy = 0.5;
-
-  const folds = Array.from({ length: 22 }, () => {
-    const a = r() * Math.PI * 2;
-    return {
-      nx: Math.cos(a),
-      ny: Math.sin(a),
-      c: (r() - 0.5) * 0.9,
-      amp: (r() * 2 - 1) * (0.4 + r() * 0.6),
-    };
-  });
-  const ridges = Array.from({ length: 170 }, () => {
-    const a = r() * Math.PI * 2;
-    return {
-      px: (r() - 0.5) * SHEET_ASPECT * 1.1,
-      py: (r() - 0.5) * 1.1,
-      nx: Math.cos(a),
-      ny: Math.sin(a),
-      w: 0.024 + r() * 0.04,
-      len: 0.06 + r() * 0.28,
-      amp: r() * 2 - 1,
-    };
-  });
   const planes = (count: number, spread: number) =>
     Array.from({ length: count }, () => {
       const z = r() * 2 - 1;
@@ -386,7 +251,7 @@ void main() {
   vec3 N = vec3(dir * sin(th), cos(th));
   float ballness = pow(1.0 - u, 1.5);
   float aw = mix(0.22 * uRB, 0.065, smoothstep(0.0, 0.45, p));
-  aw = mix(aw, 0.0085, relax);
+  aw = mix(aw, 0.016, relax);
   P += N * (aBall * 0.36 * uRB * ballness + aLayer * 0.09 * uRB * ballness + aCrease * aw);
   P.xy += aJit * 0.022 * (1.0 - relax) * (1.0 - ballness * 0.7);
   P.z += uRB * (1.0 - u);
@@ -401,10 +266,13 @@ void main() {
 `;
 
 const SHEET_FRAG = /* glsl */ `
-uniform sampler2D uMap;
-uniform vec3 uBack;
+uniform sampler2D uMapLight;
+uniform sampler2D uMapDark;
+uniform vec3 uBackLight;
+uniform vec3 uBackDark;
 uniform float uAlpha;
 uniform float uGloss;
+uniform float uDark;
 uniform vec3 uCam;
 varying vec2 vUv;
 varying vec3 vWorld;
@@ -414,19 +282,29 @@ void main() {
   vec3 n = normalize(cross(dFdx(vWorld), dFdy(vWorld)));
   vec3 V = normalize(uCam - vWorld);
   if (dot(n, V) < 0.0) n = -n;
-  vec3 tex = texture2D(uMap, vUv).rgb;
-  vec3 base = gl_FrontFacing ? tex : mix(uBack, tex, 0.16);
+  vec3 tex = mix(texture2D(uMapLight, vUv).rgb, texture2D(uMapDark, vUv).rgb, uDark);
+  vec3 backCol = mix(uBackLight, uBackDark, uDark);
+  vec3 base = gl_FrontFacing ? tex : mix(backCol, tex, 0.16);
   vec3 L = normalize(vec3(-0.38, 0.5, 0.78));
   float ndl = dot(n, L);
   float diff = clamp((ndl + 0.18) / 1.18, 0.0, 1.0);
   float hemi = 0.5 + 0.5 * n.y;
   vec3 H = normalize(L + V);
-  float spec = pow(max(dot(n, H), 0.0), 48.0) * mix(0.06, uGloss, vBallness);
-  float aoSheet = 0.955 + 0.045 * smoothstep(-0.8, 0.5, vCrease);
-  float aoBall = 0.84 + 0.16 * smoothstep(-0.8, 0.5, vCrease);
+  float spec = pow(max(dot(n, H), 0.0), 42.0) * mix(0.0, uGloss, vBallness) * mix(1.0, 0.34, uDark);
+  float aoSheet = 0.93 + 0.07 * smoothstep(-0.8, 0.5, vCrease);
+  float aoBall = mix(0.84, 0.72, uDark) + mix(0.16, 0.28, uDark) * smoothstep(-0.8, 0.5, vCrease);
   float ao = mix(aoSheet, aoBall, vBallness);
   float rim = mix(1.0, 0.9 + 0.1 * clamp(dot(n, V), 0.0, 1.0), vBallness);
-  vec3 col = base * (0.58 + 0.48 * diff + 0.04 * hemi) * ao * rim + spec;
+  float baseLit = 0.58 + 0.48 * diff + 0.04 * hemi;
+  float darkBallLit = 0.54 + 0.54 * diff + 0.06 * hemi;
+  float lit = mix(baseLit, mix(baseLit, darkBallLit, vBallness), uDark);
+  float shadeFactor = lit * ao * rim * mix(1.0, mix(1.015, 1.0, vBallness), uDark);
+  vec3 shadedBase = base * shadeFactor;
+  vec3 warmKraftShade = pow(max(base, vec3(1e-4)), vec3(0.95, 1.04, 1.16)) * shadeFactor * 1.04;
+  vec3 litCol = mix(shadedBase, warmKraftShade, uDark * vBallness * (1.0 - smoothstep(0.55, 1.0, shadeFactor)));
+  float fresnel = pow(1.0 - clamp(dot(n, V), 0.0, 1.0), 2.2);
+  vec3 darkRim = vec3(0.92, 0.76, 0.56) * fresnel * 0.16 * vBallness * uDark;
+  vec3 col = litCol + spec + darkRim;
   gl_FragColor = vec4(col, uAlpha);
 }
 `;
@@ -462,39 +340,56 @@ void main() {
 const BASE_ROT = { rx: -0.25, ry: 0.48, rz: -0.06 };
 
 /**
- * 全屏 WebGL 3D 纸张舞台：静止时渲染右下角 3D 纸团，点击后将同一张纸物理展开为带折痕的信笺纸面，关闭时揉搓回纸团。
+ * 全屏 WebGL 3D 纸张舞台（方案 A）：
+ * 静止时渲染右下角 3D 纸团；展开时从纸团物理展平飞抵实测 DOM 卡片矩形后交接并隐藏，关闭时由卡片矩形揉搓回纸团。
  */
 export function CrumpledPaperStage({
   isVisible,
-  isOpen,
+  isDark = false,
+  isCardOpen = false,
   reducedMotion = false,
   stageHandleRef,
-  onLayoutChange,
   onWebGLStatus,
   className,
 }: CrumpledPaperStageProps) {
   const hostRef = React.useRef<HTMLDivElement>(null);
-  const callbacksRef = React.useRef({ onLayoutChange, onWebGLStatus });
+  const onWebGLStatusRef = React.useRef(onWebGLStatus);
   const stageRef = React.useRef<{
     setVisible: (v: boolean) => void;
-    setOpen: (o: boolean) => void;
-    tilt: (nx: number, ny: number) => void;
+    setDark: (dark: boolean) => void;
+    unfoldTo: (
+      rect: PaperStageRect,
+      onProgress?: (t: number) => void,
+      onSettled?: () => void
+    ) => void;
+    crumpleFrom: (
+      rect: PaperStageRect,
+      onProgress?: (t: number) => void,
+      onSettled?: () => void
+    ) => void;
+    resetBall: () => void;
   } | null>(null);
-  const propsRef = React.useRef({ isVisible, isOpen, reducedMotion });
+  const propsRef = React.useRef({ isVisible, isDark, isCardOpen, reducedMotion });
 
   React.useEffect(() => {
-    callbacksRef.current = { onLayoutChange, onWebGLStatus };
-  }, [onLayoutChange, onWebGLStatus]);
+    onWebGLStatusRef.current = onWebGLStatus;
+  }, [onWebGLStatus]);
 
   React.useEffect(() => {
-    propsRef.current = { isVisible, isOpen, reducedMotion };
-  }, [isVisible, isOpen, reducedMotion]);
+    propsRef.current = { isVisible, isDark, isCardOpen, reducedMotion };
+  }, [isVisible, isDark, isCardOpen, reducedMotion]);
 
   React.useEffect(() => {
     if (!stageHandleRef) return;
     stageHandleRef.current = {
-      tilt(nx: number, ny: number) {
-        stageRef.current?.tilt(nx, ny);
+      unfoldTo(rect, onProgress, onSettled) {
+        stageRef.current?.unfoldTo(rect, onProgress, onSettled);
+      },
+      crumpleFrom(rect, onProgress, onSettled) {
+        stageRef.current?.crumpleFrom(rect, onProgress, onSettled);
+      },
+      resetBall() {
+        stageRef.current?.resetBall();
       },
     };
     return () => {
@@ -513,14 +408,13 @@ export function CrumpledPaperStage({
           antialias: true,
           alpha: true,
           premultipliedAlpha: false,
-          preserveDrawingBuffer: true,
         });
       } catch {
-        callbacksRef.current.onWebGLStatus?.(false);
+        onWebGLStatusRef.current?.(false);
         return;
       }
 
-      callbacksRef.current.onWebGLStatus?.(true);
+      onWebGLStatusRef.current?.(true);
       renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
       renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
       renderer.autoClear = false;
@@ -539,17 +433,19 @@ export function CrumpledPaperStage({
 
       const seed = 1013 + 2 * 7919;
       const r = mulberry(seed + 5);
+      const sharedTex = getSharedPaperTextures(seed);
 
-      const texCanvas = document.createElement("canvas");
-      texCanvas.width = CW;
-      texCanvas.height = CH;
-      paintStationeryPaper(texCanvas.getContext("2d")!, seed);
+      const texLight = new THREE.CanvasTexture(sharedTex.lightCanvas);
+      texLight.colorSpace = THREE.NoColorSpace;
+      texLight.anisotropy = aniso;
+      texLight.generateMipmaps = true;
+      texLight.minFilter = THREE.LinearMipmapLinearFilter;
 
-      const tex = new THREE.CanvasTexture(texCanvas);
-      tex.colorSpace = THREE.NoColorSpace;
-      tex.anisotropy = aniso;
-      tex.generateMipmaps = true;
-      tex.minFilter = THREE.LinearMipmapLinearFilter;
+      const texDark = new THREE.CanvasTexture(sharedTex.darkCanvas);
+      texDark.colorSpace = THREE.NoColorSpace;
+      texDark.anisotropy = aniso;
+      texDark.generateMipmaps = true;
+      texDark.minFilter = THREE.LinearMipmapLinearFilter;
 
       const geom = crumpleGeometry(seed);
       const sheetUniforms = {
@@ -557,10 +453,13 @@ export function CrumpledPaperStage({
         uK: { value: 1 / R_BALL },
         uRB: { value: R_BALL },
         uSquash: { value: new THREE.Vector2(0.96 + r() * 0.08, 1.04 + r() * 0.12) },
-        uMap: { value: tex as THREE.Texture },
-        uBack: { value: new THREE.Color("#ece6d8") },
+        uMapLight: { value: texLight as THREE.Texture },
+        uMapDark: { value: texDark as THREE.Texture },
+        uBackLight: { value: new THREE.Color("#ece6d8") },
+        uBackDark: { value: new THREE.Color("#a8845e") },
         uAlpha: { value: 1 },
         uGloss: { value: 0.24 },
+        uDark: { value: propsRef.current.isDark ? 1 : 0 },
         uCam: { value: new THREE.Vector3() },
       };
       const sheetMat = new THREE.ShaderMaterial({
@@ -598,55 +497,105 @@ export function CrumpledPaperStage({
 
       let W = Math.max(host.clientWidth || window.innerWidth, 1);
       let H = Math.max(host.clientHeight || window.innerHeight, 1);
-      let layout = computePaperStageLayout(W, H);
-      callbacksRef.current.onLayoutChange?.(layout);
+      let ball = computeBallLayout(W, H);
+      let targetRect: PaperStageRect = {
+        left: W - 368,
+        top: H - 340,
+        width: 348,
+        height: 318,
+      };
 
+      const initiallyOpen = Boolean(propsRef.current.isCardOpen);
       const state = {
-        t: propsRef.current.isOpen ? 1 : 0,
-        roll: propsRef.current.isVisible ? 0 : 1,
-        opacity: propsRef.current.isVisible ? 1 : 0,
-        tiltX: 0,
-        tiltY: 0,
+        t: 0,
+        rollPos:
+          initiallyOpen || (propsRef.current.reducedMotion && propsRef.current.isVisible)
+            ? 0
+            : 1.02,
+        rollVel: 0,
+        targetVisible: propsRef.current.isVisible,
+        launchRollPos: 0,
+        opacity: propsRef.current.reducedMotion ? (propsRef.current.isVisible ? 1 : 0) : 1,
+        hiddenWhileOpen: initiallyOpen,
       };
 
       let raf = 0;
+      let physicsRaf = 0;
+      let lastPhysicsTime = 0;
       let renderPending = false;
+
+      const stopRollLoop = () => {
+        if (physicsRaf) {
+          cancelAnimationFrame(physicsRaf);
+          physicsRaf = 0;
+        }
+      };
 
       const drawFrame = () => {
         renderPending = false;
         if (disposed) return;
 
-        const e = state.t;
-        const roll = state.roll;
-        const Hs = layout.sheetH;
-        const ballScale = layout.ballSize / (2 * R_BALL * 1.12);
-        const grow = Math.min(1, Math.max(0, (e - 0.16) / 0.76));
-        const smoothGrow = grow * grow * (3 - 2 * grow);
-        const scale = ballScale + (Hs - ballScale) * smoothGrow;
+        if (state.hiddenWhileOpen) {
+          renderer.clear();
+          return;
+        }
 
-        const lift = Math.sin(Math.PI * e) * 0.11 * Hs;
-        const cx = layout.ballX + roll * 340 + (layout.openX - (layout.ballX + roll * 340)) * e;
-        const cy = layout.ballY + (layout.openY - layout.ballY) * e;
+        const e = state.t;
+        const activeRoll = state.t > 0 ? state.launchRollPos : state.rollPos;
+        const targetW = Math.max(targetRect.width, 1);
+        const targetH = Math.max(targetRect.height, 1);
+        const openX = targetRect.left + targetW / 2;
+        const openY = targetRect.top + targetH / 2;
+
+        const rightInset = W < 640 ? 20 : 32;
+        const offscreenDx = rightInset + ball.ballSize * 1.38;
+        const dx = activeRoll * offscreenDx;
+        const rollRadius = ball.ballSize * 0.44;
+        const thetaZ = -dx / rollRadius;
+
+        const tumbleEnv = Math.min(1, Math.abs(activeRoll) * 2.4) * (1 - e);
+        const speedEnv = Math.min(1, Math.abs(state.rollVel) / 2.2) * (1 - e);
+        const hop = Math.abs(Math.sin(thetaZ * 1.5)) * speedEnv * 3.2;
+
+        const ballScale = ball.ballSize / (2 * R_BALL * 1.12);
+        const grow = Math.min(1, Math.max(0, (e - 0.05) / 0.95));
+        const smoothGrow = 1 - Math.pow(1 - grow, 2.1);
+        const sx = ballScale + (targetW / SHEET_ASPECT - ballScale) * smoothGrow;
+        const sy = ballScale + (targetH - ballScale) * smoothGrow;
+        const sz = ballScale + (targetH - ballScale) * smoothGrow;
+
+        const lift = Math.sin(Math.PI * e) * 0.11 * targetH;
+        const baseX = ball.ballX + dx;
+        const baseY = ball.ballY - hop;
+        const groundY = ball.ballY + (openY - ball.ballY) * e;
+        const cx = baseX + (openX - baseX) * e;
+        const cy = baseY + (openY - baseY) * e;
 
         mesh.position.set(cx - W / 2, H / 2 - cy, lift);
-        mesh.scale.setScalar(scale);
+        mesh.scale.set(sx, sy, sz);
         mesh.rotation.set(
-          BASE_ROT.rx * (1 - e) + Math.sin(Math.PI * e) * 0.24 + state.tiltX * e,
-          BASE_ROT.ry * (1 - e) + state.tiltY * e,
-          (BASE_ROT.rz - roll * 9.08) * (1 - e)
+          (BASE_ROT.rx + Math.sin(thetaZ * 0.75) * 0.24 * tumbleEnv) * (1 - e) +
+            Math.sin(Math.PI * e) * 0.18,
+          (BASE_ROT.ry + (1 - Math.cos(thetaZ * 0.5)) * 0.2 * tumbleEnv) * (1 - e),
+          (BASE_ROT.rz + thetaZ) * (1 - e)
         );
 
+        const edgeFade = propsRef.current.reducedMotion
+          ? 1
+          : 1 - Math.max(0, Math.min(1, (activeRoll - 0.96) / 0.06));
+        const visibleAlpha = state.opacity * edgeFade;
+
         sheetUniforms.uT.value = e;
-        sheetUniforms.uAlpha.value = state.opacity;
+        sheetUniforms.uAlpha.value = visibleAlpha;
         sheetUniforms.uCam.value.copy(camera.position);
 
-        const isShown = state.opacity > 0.005;
-        const D = layout.ballSize;
+        const isShown = visibleAlpha > 0.005;
+        const D = ball.ballSize;
         const k = e * e * (3 - 2 * e);
         const kr = Math.max(0, (e - 0.55) / 0.45) ** 2;
-        const hw = D * 0.4 + (layout.sheetW / 2 - D * 0.4) * k;
-        const hh = D * 0.42 + (layout.sheetH / 2 - D * 0.42) * k;
-        const air = lift / Math.max(Hs, 1);
+        const hw = D * 0.4 + (targetW / 2 - D * 0.4) * k;
+        const hh = D * 0.42 + (targetH / 2 - D * 0.42) * k;
+        const air = lift / Math.max(targetH, 1) + hop * 0.006 * (1 - e);
 
         shadowUniforms.uHalf.value.set(hw, hh);
         shadowUniforms.uRad.value = Math.min(hw, hh) * (1 - kr) + 4 * kr;
@@ -654,18 +603,18 @@ export function CrumpledPaperStage({
           D * 0.05 + (2 - D * 0.05) * k + air * 36,
           -(D * 0.08 + (5 - D * 0.08) * k) - air * 44,
           D * 0.1 + (4 - D * 0.1) * k + air * 52,
-          (0.42 - 0.16 * k) * state.opacity
+          (0.42 - 0.16 * k) * visibleAlpha * Math.max(0.75, 1 - hop * 0.04)
         );
         shadowUniforms.uA.value.set(
           D * 0.12 + (8 - D * 0.12) * k + air * 60,
           -(D * 0.18 + (16 - D * 0.18) * k) - air * 78,
           D * 0.34 + (32 - D * 0.34) * k + air * 100,
-          (0.24 - 0.04 * k) * state.opacity
+          (0.24 - 0.04 * k) * visibleAlpha
         );
         const ext = Math.max(hw, hh) * 2 + 400;
         shadowUniforms.uSize.value.set(ext, ext);
         shadowUniforms.uAlpha.value = isShown ? 1 : 0;
-        shadow.position.set(mesh.position.x, mesh.position.y, 0);
+        shadow.position.set(mesh.position.x, H / 2 - groundY, 0);
 
         renderer.clear();
         if (!isShown) return;
@@ -686,6 +635,54 @@ export function CrumpledPaperStage({
         raf = requestAnimationFrame(drawFrame);
       };
 
+      const stepRollPhysics = (now: number) => {
+        physicsRaf = 0;
+        if (disposed) return;
+
+        const dt = Math.min(0.032, Math.max(0.001, (now - lastPhysicsTime) / 1000));
+        lastPhysicsTime = now;
+        const subDt = dt * 0.5;
+
+        for (let step = 0; step < 2; step++) {
+          if (state.targetVisible) {
+            const acc = -48 * state.rollPos - 10.8 * state.rollVel;
+            state.rollVel += acc * subDt;
+            state.rollPos += state.rollVel * subDt;
+          } else {
+            const acc = 9.2 + Math.max(0, state.rollPos) * 15.5 - state.rollVel * 1.1;
+            state.rollVel += acc * subDt;
+            state.rollPos += state.rollVel * subDt;
+          }
+        }
+
+        if (
+          state.targetVisible &&
+          Math.abs(state.rollPos) < 0.0006 &&
+          Math.abs(state.rollVel) < 0.002
+        ) {
+          state.rollPos = 0;
+          state.rollVel = 0;
+          drawFrame();
+          return;
+        }
+
+        if (!state.targetVisible && state.rollPos >= 1.02) {
+          state.rollPos = 1.02;
+          state.rollVel = 0;
+          drawFrame();
+          return;
+        }
+
+        drawFrame();
+        physicsRaf = requestAnimationFrame(stepRollPhysics);
+      };
+
+      const startRollLoop = () => {
+        if (disposed || physicsRaf) return;
+        lastPhysicsTime = performance.now();
+        physicsRaf = requestAnimationFrame(stepRollPhysics);
+      };
+
       const onResize = () => {
         if (!host || disposed) return;
         const w = host.clientWidth;
@@ -693,8 +690,7 @@ export function CrumpledPaperStage({
         if (w > 0 && h > 0) {
           W = w;
           H = h;
-          layout = computePaperStageLayout(w, h);
-          callbacksRef.current.onLayoutChange?.(layout);
+          ball = computeBallLayout(w, h);
           renderer.setSize(w, h, false);
           camera.aspect = w / h;
           camera.position.set(0, 0, h / 2 / Math.tan(THREE.MathUtils.degToRad(12)));
@@ -710,11 +706,18 @@ export function CrumpledPaperStage({
       ro.observe(host);
 
       stageRef.current = {
+        setDark(dark: boolean) {
+          sheetUniforms.uDark.value = dark ? 1 : 0;
+          if (!state.hiddenWhileOpen) drawFrame();
+        },
         setVisible(visible: boolean) {
+          state.targetVisible = visible;
           const reduced = propsRef.current.reducedMotion;
           if (reduced) {
+            stopRollLoop();
+            state.rollPos = 0;
+            state.rollVel = 0;
             gsap.to(state, {
-              roll: 0,
               opacity: visible ? 1 : 0,
               duration: 0.18,
               overwrite: "auto",
@@ -722,85 +725,90 @@ export function CrumpledPaperStage({
             });
             return;
           }
-          if (visible) {
-            gsap.to(state, {
-              roll: 0,
-              duration: 1.22,
-              ease: "power3.out",
-              overwrite: "auto",
-              onUpdate: requestRender,
-            });
-            gsap.to(state, {
-              opacity: 1,
-              duration: 0.36,
-              ease: "power1.out",
-              overwrite: "auto",
-              onUpdate: requestRender,
-            });
-          } else {
-            gsap.to(state, {
-              roll: 1,
-              duration: 0.84,
-              ease: "power2.in",
-              overwrite: "auto",
-              onUpdate: requestRender,
-            });
-            gsap.to(state, {
-              opacity: 0,
-              duration: 0.34,
-              ease: "power1.in",
-              overwrite: "auto",
-              onUpdate: requestRender,
-            });
+          gsap.killTweensOf(state, "opacity");
+          state.opacity = 1;
+          if (visible && state.rollPos > 0.85 && state.rollVel >= -0.2) {
+            state.rollVel = -2.35;
           }
+          startRollLoop();
         },
-        setOpen(open: boolean) {
-          const reduced = propsRef.current.reducedMotion;
-          if (reduced) {
-            gsap.set(state, { t: open ? 1 : 0, tiltX: 0, tiltY: 0 });
-            requestRender();
-            return;
-          }
-          const dist = Math.abs(state.t - (open ? 1 : 0));
-          if (dist < 1e-4) return;
+        unfoldTo(
+          rect: PaperStageRect,
+          onProgress?: (t: number) => void,
+          onSettled?: () => void
+        ) {
+          stopRollLoop();
+          state.launchRollPos = state.rollPos;
+          targetRect = rect;
+          state.hiddenWhileOpen = false;
+          gsap.killTweensOf(state, "t");
           gsap.to(state, {
-            t: open ? 1 : 0,
-            duration: (open ? 0.84 : 0.72) * Math.max(0.45, dist),
-            ease: open ? "power2.inOut" : "power3.inOut",
-            overwrite: "auto",
-            onUpdate: requestRender,
+            t: 1,
+            duration: 0.62,
+            ease: "power3.out",
+            onUpdate: () => {
+              drawFrame();
+              onProgress?.(state.t);
+            },
+            onComplete: () => {
+              onProgress?.(1);
+              state.rollPos = 0;
+              state.rollVel = 0;
+              state.launchRollPos = 0;
+              state.hiddenWhileOpen = true;
+              drawFrame();
+              onSettled?.();
+            },
           });
-          if (!open) {
-            gsap.to(state, {
-              tiltX: 0,
-              tiltY: 0,
-              duration: 0.42,
-              overwrite: "auto",
-              onUpdate: requestRender,
-            });
-          }
         },
-        tilt(nx: number, ny: number) {
-          if (propsRef.current.reducedMotion) return;
+        crumpleFrom(
+          rect: PaperStageRect,
+          onProgress?: (t: number) => void,
+          onSettled?: () => void
+        ) {
+          stopRollLoop();
+          targetRect = rect;
+          state.launchRollPos = 0;
+          state.rollPos = 0;
+          state.rollVel = 0;
+          state.hiddenWhileOpen = false;
+          state.t = 1;
+          drawFrame();
+          onProgress?.(1);
+          gsap.killTweensOf(state, "t");
           gsap.to(state, {
-            tiltX: -ny * 0.045,
-            tiltY: nx * 0.055,
-            duration: 0.5,
-            ease: "power2.out",
-            overwrite: "auto",
-            onUpdate: requestRender,
+            t: 0,
+            duration: 0.58,
+            ease: "power3.inOut",
+            onUpdate: () => {
+              drawFrame();
+              onProgress?.(state.t);
+            },
+            onComplete: () => {
+              onProgress?.(0);
+              onSettled?.();
+            },
           });
+        },
+        resetBall() {
+          gsap.killTweensOf(state, "t");
+          state.hiddenWhileOpen = false;
+          state.t = 0;
+          state.launchRollPos = 0;
+          requestRender();
         },
       };
 
-      stageRef.current.setVisible(propsRef.current.isVisible);
-      if (propsRef.current.isOpen) {
-        stageRef.current.setOpen(true);
+      if (initiallyOpen) {
+        drawFrame();
+      } else {
+        stageRef.current.setVisible(propsRef.current.isVisible);
       }
 
       return () => {
         disposed = true;
         stageRef.current = null;
+        stopRollLoop();
         if (raf) cancelAnimationFrame(raf);
         ro.disconnect();
         gsap.killTweensOf(state);
@@ -809,18 +817,19 @@ export function CrumpledPaperStage({
         sheetMat.dispose();
         shadowGeom.dispose();
         shadowMat.dispose();
-        tex.dispose();
+        texLight.dispose();
+        texDark.dispose();
         if (host.contains(el)) host.removeChild(el);
       };
     }, []);
 
+    React.useLayoutEffect(() => {
+      stageRef.current?.setDark(isDark);
+    }, [isDark]);
+
     React.useEffect(() => {
       stageRef.current?.setVisible(isVisible);
     }, [isVisible]);
-
-    React.useEffect(() => {
-      stageRef.current?.setOpen(isOpen);
-    }, [isOpen]);
 
     return <div ref={hostRef} aria-hidden="true" className={className} />;
 }

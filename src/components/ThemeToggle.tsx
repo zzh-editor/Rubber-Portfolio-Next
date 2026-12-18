@@ -6,11 +6,7 @@ import { motion, AnimatePresence } from "motion/react";
 import { useTheme } from "@/components/ThemeProvider";
 import { cn } from "@/lib/utils";
 import { useSound } from "@/lib/sound";
-import {
-  THEME_TRANSITION_MS,
-  nightToDaySound,
-  dayToNightSound,
-} from "@/lib/sounds/theme";
+import { THEME_TRANSITION_MS } from "@/lib/theme";
 
 const emptySubscribe = () => () => {};
 
@@ -25,8 +21,8 @@ function useMounted() {
 export function ThemeToggle({ className }: { className?: string }) {
   const { resolvedTheme, setTheme } = useTheme();
   const mounted = useMounted();
-  const playNightToDay = useSound(nightToDaySound);
-  const playDayToNight = useSound(dayToNightSound);
+  const playNightToDay = useSound("/sounds/night-to-day.mp3");
+  const playDayToNight = useSound("/sounds/day-to-night.mp3");
 
   if (!mounted) {
     return (

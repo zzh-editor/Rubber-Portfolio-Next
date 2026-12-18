@@ -4,45 +4,12 @@ import React, { useState, useRef, useCallback, useSyncExternalStore } from "reac
 import { motion } from "motion/react";
 import { cn } from "@/lib/utils";
 import { Marquee } from "@/components/ui/beui/marquee";
-
-type SkillCategory = "software" | "others";
-
-interface SkillItem {
-  id: string;
-  name: string;
-  badge?: string;
-}
-
-const CATEGORIES: { id: SkillCategory; label: string; count: number }[] = [
-  { id: "software", label: "软件", count: 13 },
-  { id: "others", label: "其它", count: 6 },
-];
-
-const SKILL_DATA: Record<SkillCategory, SkillItem[]> = {
-  software: [
-    { id: "ae", name: "Adobe After Effects" },
-    { id: "pr", name: "Adobe Premiere Pro" },
-    { id: "ps", name: "Adobe Photoshop" },
-    { id: "lr", name: "Lightroom" },
-    { id: "capture-one", name: "Capture One" },
-    { id: "davinci", name: "DaVinci Resolve" },
-    { id: "fcp", name: "Final Cut Pro" },
-    { id: "agents", name: "各类 Agent 的使用（OpenCode、Antigravity、Codex...）" },
-    { id: "os", name: "Windows & macOS 的熟练使用" },
-    { id: "markdown", name: "Markdown" },
-    { id: "obs", name: "OBS" },
-    { id: "cavalry", name: "Cavalry", badge: "学习中" },
-    { id: "blender", name: "Blender", badge: "学习中" },
-  ],
-  others: [
-    { id: "slr", name: "单反相机" },
-    { id: "mirrorless", name: "微单相机" },
-    { id: "gimbal", name: "稳定器" },
-    { id: "lighting", name: "摄影布光" },
-    { id: "coffee", name: "咖啡豆的烘焙和冲煮" },
-    { id: "driver-c1", name: "C1 驾驶" },
-  ],
-};
+import {
+  SKILL_CATEGORIES,
+  SKILL_DATA,
+  type SkillCategory,
+  type SkillItem,
+} from "@/data/site-content";
 
 const emptySubscribe = () => () => {};
 
@@ -75,17 +42,17 @@ export function SkillsSection() {
     (e: React.KeyboardEvent<HTMLButtonElement>, idx: number) => {
       let nextIndex: number | null = null;
       if (e.key === "ArrowRight") {
-        nextIndex = (idx + 1) % CATEGORIES.length;
+        nextIndex = (idx + 1) % SKILL_CATEGORIES.length;
       } else if (e.key === "ArrowLeft") {
-        nextIndex = (idx - 1 + CATEGORIES.length) % CATEGORIES.length;
+        nextIndex = (idx - 1 + SKILL_CATEGORIES.length) % SKILL_CATEGORIES.length;
       } else if (e.key === "Home") {
         nextIndex = 0;
       } else if (e.key === "End") {
-        nextIndex = CATEGORIES.length - 1;
+        nextIndex = SKILL_CATEGORIES.length - 1;
       }
       if (nextIndex !== null) {
         e.preventDefault();
-        const nextCat = CATEGORIES[nextIndex].id;
+        const nextCat = SKILL_CATEGORIES[nextIndex].id;
         setActiveTab(nextCat);
         tabRefs.current[nextCat]?.focus();
       }
@@ -122,7 +89,7 @@ export function SkillsSection() {
         aria-label="技能分类"
         className="inline-flex items-center p-1 rounded-full bg-neutral-100 dark-surface-1 border border-neutral-200/80 dark:border-neutral-700/80 shrink-0 select-none"
       >
-        {CATEGORIES.map((cat, idx) => {
+        {SKILL_CATEGORIES.map((cat, idx) => {
           const isActive = activeTab === cat.id;
           return (
             <button

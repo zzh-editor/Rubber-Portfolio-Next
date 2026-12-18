@@ -1,0 +1,365 @@
+{
+  "profile": {
+    "name": "张壮浩",
+    "role": "视频团队负责人",
+    "englishRole": "Video Team Lead",
+    "greeting": "👋 你好，我是张壮浩",
+    "metaDescription": "从摄影工作室学徒到视频团队负责人，8 年内容制作与团队管理沉淀。目前为游戏留学行业视频团队负责人。",
+    "location": "广东深圳",
+    "email": "zzh.editor@gmail.com",
+    "phone": "+8619042941411",
+    "phoneDisplay": "+86 19042941411",
+    "avatar": "/images/logo.png",
+    "primaryUrl": "https://zzheditor.pages.dev",
+    "mirrorUrl": "https://zzheditor.netlify.app/",
+    "heroVideoWebm": "/hero.webm",
+    "heroVideoMp4": "/hero.mp4",
+    "heroPoster": "/images/hero-poster.webp",
+    "heroBioLines": [
+      "从摄影工作室学徒到视频团队负责人，用 8 年时间完成从执行到管理的跨越，",
+      "一个脱离了信息茧房的人，具备极高的信息检索与学习能力，审美在线；",
+      "擅长将创意转化为可执行的标准流程，让团队产出既有质量又有效率。"
+    ],
+    "heroStatusLine": "目前为游戏留学行业视频团队负责人。",
+    "resume": {
+      "pdfPath": "/Rubber-Resume.pdf",
+      "downloadFilename": "张壮浩-个人简历.pdf",
+      "tagline": "从镜头后的创作者，到团队前的管理者 · 8 年视听全流程与团队管理",
+      "summary": "从摄影工作室学徒到视频团队负责人，8 年时间完成从一线执行到团队管理的跨越。脱离信息茧房，具备极高的自驱学习与信息检索能力，审美在线；擅长将创意转化为可执行的标准化生产流程（SOP），让团队产出既有质量又有效率。精通商业拍摄与 OBS 多机位推流体系，主导 Agent / Skill 自动化视频工具研发，实现从内容策划到 AI 提效交付的端到端闭环。",
+      "footerNote": "A4 单页标准打印版 · 由单一数据源自动构建"
+    }
+  },
+  "socials": [
+    {
+      "id": "xiaohongshu",
+      "name": "小红书",
+      "icon": "/images/social/小红书.svg",
+      "url": "https://xhslink.com/m/4VPfg578D0t"
+    },
+    {
+      "id": "bilibili",
+      "name": "Bilibili",
+      "icon": "/images/social/哔哩哔哩.svg",
+      "url": "https://space.bilibili.com/1516012"
+    },
+    {
+      "id": "instagram",
+      "name": "Instagram",
+      "icon": "/images/social/instagram.svg",
+      "url": "https://www.instagram.com/zzh.editor/"
+    },
+    {
+      "id": "wechat",
+      "name": "微信",
+      "icon": "/images/social/weixin_mw.svg",
+      "isCopy": true,
+      "copyValue": "Rubber_WeChat_ID"
+    }
+  ],
+  "experiences": [
+    {
+      "id": "max-cg",
+      "company": "麦壳思游戏CG",
+      "resumeCompany": "麦壳思游戏CG · 游戏美术与留学机构",
+      "url": "https://www.maxsacademy.com/zh",
+      "favicon": "/images/favicons/maxs.ico",
+      "role": "视频团队负责人",
+      "period": "2025.08 - 至今",
+      "tags": ["体系搭建", "团队管理", "流程设计"],
+      "description": "麦壳思游戏CG 是一家面向游戏行业的海外留学机构，业务涵盖游戏设计、3D 建模、动画制作等专业方向的留学咨询与作品集培训。在竞争激烈的游戏留学赛道，内容营销是获客的核心手段。公司需要通过高质量、标准化的视频内容快速占领市场，同时保证团队能够稳定、高效地产出。",
+      "highlights": [
+        {
+          "label": "1. 制定视频生产 SOP",
+          "items": [
+            "参数标准化：制定不同平台的视频参数规范（抖音、小红书、B站、视频号），统一分辨率、码率、帧率、色彩空间标准，建立素材命名与文件管理规则。",
+            "成片流程：梳理从需求接收到成片交付的完整流程，制定排期表模板明确各环节时间节点，建立紧急需求的快速响应机制。"
+          ]
+        },
+        {
+          "label": "2. 搭建直播技术与内容标准",
+          "items": [
+            "技术方案：设计基于 OBS 的多平台直播方案，搭建直播间视觉包装（片头片尾、转场动画、字幕模板）。",
+            "内容规范：制定直播后切片流程，确立直播从开播到切片制作 SOP 全流程。"
+          ]
+        },
+        {
+          "label": "3. 跨部门协作机制",
+          "items": [
+            "与运营组对接营销需求，明确目标受众与传播目标。",
+            "与平面组对接品牌调性，确保视频风格统一。",
+            "与教学部门对接专业内容，保证信息准确性制作课程视频。"
+          ]
+        },
+        {
+          "label": "4. 团队 OKR 制定与执行",
+          "items": [
+            "目标设定：制定季度 OKR（月均产出成片量、直播场次达标率、用户互动率提升），分解到组员个人目标。",
+            "执行追踪：周例会回顾进度、调整优先级，月度复盘总结经验并持续迭代流程。"
+          ]
+        },
+        {
+          "label": "5. AI 提效",
+          "items": [
+            "基于 Agent 以及结合公司实际的视频需求、品牌调性开发并调优各项 Skill。以 Video-Transcribe + SRT Enhancer Skill 为例，其自动转录+术语修复为一条一到两小时的录播课程或者英文的线下讲座缩短了 70% 以上的工作量。",
+            "基于 HyperFrames+OpenCode 开发 Video-Edit Skill，结合上述字幕转录技能，为直播切片、课程切片、口播执行字幕的自动对轨和动画图表、B-Roll 画面生成的同时，把每一条视频的 Token 开销压缩到 0.05 美元一条（以 ChatGPT 6.1 Luna 为例）。",
+            "开发 Media-Downloader Skill，实现主流流媒体网站的资源爬虫以及行业常用站点的资源爬虫（比如 ArtStation、The Rookies 等），从而提高资源从检索到下载效率以及解决下载实效问题。"
+          ]
+        }
+      ],
+      "openSourceRepos": [
+        { "name": "Video-Edit", "url": "https://github.com/zzh-editor/MAXs_VideoEditor" },
+        { "name": "Video-Transcribe", "url": "https://github.com/zzh-editor/video-transcribe" },
+        { "name": "Media-Downloader", "url": "https://github.com/zzh-editor/Media-downloader" },
+        { "name": "Srt-Enhancer", "url": "https://github.com/zzh-editor/Srt-Enhancer" }
+      ],
+      "resumeBullets": [
+        {
+          "title": "团队统筹与 OKR 机制",
+          "html": "统筹 3 人视频组全流程运作，制定月均成片量、直播场次与互动率指标，执行周例会追踪与季度复盘；打通运营营销、平面设计与专业教学部门的需求对接链路，消除跨部门协作摩擦。"
+        },
+        {
+          "title": "视频生产与直播标准化 SOP",
+          "html": "确立成片交付 SOP 与参数标准（色彩空间、导出规范）；搭建基于 OBS 的多平台推流与直播间视觉包装系统，建立从开播推流到录播切片制作的标准化闭环。"
+        },
+        {
+          "title": "AI 提效与 Agent Skill 研发落地",
+          "html": "① 开发调优 <em>Video-Transcribe + SRT Enhancer</em> 技能，为 1-2 小时课程或海外英文讲座缩短 <strong>70% 以上</strong> 转录及专业术语校准耗时；② 研发 <em>Video-Edit</em> 技能，实现切片自动对轨、动画图表与 B-Roll 生成，将单条视频 Token 开销压缩至 <strong>$0.05</strong>（ChatGPT 6.1 Luna 标准）；③ 研发 <em>Media-Downloader</em> 媒体爬虫，解决 ArtStation、The Rookies 等垂直站点的资源检索与高效实效下载。"
+        }
+      ]
+    },
+    {
+      "id": "today-well-spent",
+      "company": "Today Well Spent",
+      "resumeCompany": "Today Well Spent · 身心健康生活方式品牌",
+      "url": "https://www.todaywellspent.com/",
+      "favicon": "/images/favicons/todaywellspent.gif",
+      "role": "多媒体编辑",
+      "period": "2022.09 - 2024.05",
+      "tags": ["直播全流程", "全系产品图拍摄", "线下活动与 Campaign"],
+      "description": "Today Well Spent 是一个专为都市“忙”人打造的“身心脑”健康生活方式品牌。公司希望通过直播形式与用户建立更深度的连接，传递品牌理念，同时进行产品推广。此前公司没有任何直播经验，需要从 0 到 1 搭建完整的直播体系。",
+      "highlights": [
+        {
+          "label": "1. 直播全流程",
+          "items": [
+            "设备配置：选型摄像头、麦克风、补光灯等硬件设备，搭建基于 OBS 推流系统，设计多机位切换方案（主讲画面 + 产品特写 + 场景切换）。",
+            "场景设计：设计 3 套直播场景（产品展示 + 嘉宾访谈 + 互动答疑），制作场景切换转场动画，设计实时字幕与互动弹幕展示方式。",
+            "品牌视觉统一：设计直播间片头片尾动画，制作下三分屏字幕条模板，设计产品展示卡片与引导关注动画。",
+            "直播间布景：规划直播间空间布局，设计背景墙与道具摆放，调试灯光方案确保画面质感。"
+          ]
+        },
+        {
+          "label": "2. 全系产品图拍摄",
+          "items": [
+            "为不同系列实体产品/联名产品拍摄符合电商平台规范的产品图和产品视频。",
+            "海内外社交平台内容，拍摄符合品牌基调的生活方式配图和视频的拍摄、剪辑。"
+          ]
+        },
+        {
+          "label": "3. 线下活动与 Campaign",
+          "items": [
+            "负责线下活动的全流程跟拍，针对连续多天的线下活动，当天拍摄当天精修出图，并在活动结束后剪辑活动的回顾视频。",
+            "根据品牌的节日和季节性 campaign 拍摄特定主题的产品配图与视频。"
+          ]
+        }
+      ],
+      "resumeBullets": [
+        {
+          "title": "从 0 到 1 搭建直播体系",
+          "html": "负责摄像头/麦克风/补光硬件选型与基于 OBS 的多机位推流系统搭建，打造产品特写、嘉宾访谈、互动答疑 <strong>3 套标准化场景</strong>，统一片头动效、字幕条与产品卡片视觉。"
+        },
+        {
+          "title": "全系产品与 Campaign 商业拍摄",
+          "html": "独立执行全系列实体/联名产品静物与生活方式人像拍摄精修（累积 190+ 张精修商业片）；负责多天大型线下活动全流程跟拍，实现当天精修出图与回顾视频剪辑。"
+        }
+      ]
+    },
+    {
+      "id": "neon-now",
+      "company": "此刻霓虹",
+      "resumeCompany": "此刻霓虹（NEONOW） · 演出与俱乐部售票平台",
+      "url": "https://www.neontech.cn/#/",
+      "favicon": "/images/favicons/neon.svg",
+      "role": "内容策划",
+      "period": "2024 - 2025",
+      "tags": ["内容策划", "文案撰写", "素材检索", "剪辑包装"],
+      "description": "此刻霓虹是一家 SaaS 公司，主要服务对象为俱乐部、Live House，同时运营官方售票平台。为扩大品牌影响力，公司在抖音等流媒体平台发布音乐类科普视频。",
+      "highlights": [
+        {
+          "label": "内容策划",
+          "items": [
+            "参与视频选题讨论，从音乐人、音乐风格、音乐产业趋势等角度切入。",
+            "分析目标受众兴趣点，确保选题既有深度又有传播性。"
+          ]
+        },
+        {
+          "label": "文案撰写",
+          "items": [
+            "撰写部分视频脚本（如《椎名林檎：苹果女王的音乐旅程》）。",
+            "将专业音乐知识转化为通俗易懂的语言，保持内容深度与趣味性平衡。"
+          ]
+        },
+        {
+          "label": "素材检索与剪辑",
+          "items": [
+            "全权负责视频素材检索（音乐人演出片段、MV、采访、演唱会）。",
+            "完成视频剪辑与包装（节奏卡点、转场设计、字幕排版）。"
+          ]
+        }
+      ],
+      "resumeBullets": [
+        {
+          "title": "选题分析与脚本策划",
+          "html": "负责流媒体平台音乐科普视频全流程策划，从音乐人受众心理与行业趋势切入，独立撰写深度科普脚本（代表作《椎名林檎：苹果女王的音乐旅程》《星际牛仔隐藏佳作》等）。"
+        },
+        {
+          "title": "素材检索与节奏剪辑",
+          "html": "全权检索演出、MV 与访谈片段，完成节奏卡点剪辑、转场设计与动态视觉包装，兼顾专业知识深度与传播趣味性，丰富平台自媒体生态。"
+        }
+      ]
+    },
+    {
+      "id": "early-career",
+      "company": "其它经历",
+      "role": "自由摄影师 / 咖啡师 / 摄影助理",
+      "period": "2017 - 2022",
+      "description": "早期从事摄影、咖啡行业，完成从执行到管理的原始积累。",
+      "highlights": [],
+      "earlyItems": [
+        "婚礼、活动摄影与老家人文公众号「198印象」运营",
+        "咖啡师，自学直火烘焙",
+        "摄影工作室学徒，建立商业摄影与摄像基础"
+      ]
+    }
+  ],
+  "resumeOrder": ["max-cg", "neon-now", "today-well-spent"],
+  "resumeDocumentaryProjects": {
+    "company": "商业纪实与短片创作 · 独立执导与视听全流程",
+    "role": "导演 / 摄影 / 剪辑",
+    "period": "2020 — 2022",
+    "bullets": [
+      {
+        "title": "深度访谈纪录短片《我们「偷窥」了爱人们的深度对话》",
+        "html": "独立把控选题策划、双机位现场布光摄制、声音设计与调色剪辑，以克制、细腻的视听语言呈现真实亲密关系叙事（上线 Vimeo）。"
+      },
+      {
+        "title": "现场音乐演出纪录《低苦艾乐队 2023 巡演 上海站》",
+        "html": "全流程负责多机位演出记录、声画同步对轨与节奏卡点混剪，精准捕捉 Livehouse 舞台张力与现场情绪共振（上线 Bilibili）。"
+      },
+      {
+        "title": "跨学科工作坊短片《巴西战舞神经科学工作坊》",
+        "html": "负责动态镜头设计、肢体节奏跟拍与成片叙事包装，生动传递身体认知与动作探索的学术交流过程（上线 Vimeo）。"
+      }
+    ]
+  },
+  "videos": [
+    {
+      "id": 1,
+      "title": "我们「偷窥」了爱人们的深度对话",
+      "imageSrc": "/media/thumbs/video/lovers-talk.webp",
+      "videoUrl": "https://vimeo.com/1180287591",
+      "platform": "vimeo"
+    },
+    {
+      "id": 3,
+      "title": "巴西战舞神经科学工作坊",
+      "imageSrc": "/media/thumbs/video/capoeira.webp",
+      "videoUrl": "https://vimeo.com/1180288148",
+      "platform": "vimeo"
+    },
+    {
+      "id": 4,
+      "title": "2024/03/23 香港",
+      "imageSrc": "/media/thumbs/video/hk-2024.webp",
+      "videoUrl": "https://www.bilibili.com/video/BV1S2421P7mv/",
+      "platform": "bilibili"
+    },
+    {
+      "id": 5,
+      "title": "Phuket, Phi Phi, Chiang Mai(2024)",
+      "imageSrc": "/media/thumbs/video/thailand-2024.webp",
+      "videoUrl": "https://www.bilibili.com/video/BV1rXg5eFEHS/",
+      "platform": "bilibili"
+    },
+    {
+      "id": 6,
+      "title": "低苦艾乐队 2023 巡演 上海站",
+      "imageSrc": "/media/thumbs/video/dimu-ai.webp",
+      "videoUrl": "https://www.bilibili.com/video/BV1aQ4y1j7aE/",
+      "platform": "bilibili"
+    },
+    {
+      "id": 7,
+      "title": "椎名林檎：苹果女王的音乐旅程",
+      "imageSrc": "/media/thumbs/video/bilibili-1.webp",
+      "videoUrl": "https://www.bilibili.com/video/BV1PqkdY5EjV/",
+      "platform": "bilibili"
+    },
+    {
+      "id": 8,
+      "title": "塑造Afrobeats未来的那些重要音乐人",
+      "imageSrc": "/media/thumbs/video/bilibili-2.webp",
+      "videoUrl": "https://www.bilibili.com/video/BV1w7knY3EEA/",
+      "platform": "bilibili"
+    },
+    {
+      "id": 9,
+      "title": "星际牛仔中不容错过的隐藏佳作！",
+      "imageSrc": "/media/thumbs/video/bilibili-3.webp",
+      "videoUrl": "https://www.bilibili.com/video/BV1VHzzYzEp4/",
+      "platform": "bilibili"
+    },
+    {
+      "id": 10,
+      "title": "对话｜超马跑者郭苡彤：女人强起来，就像女人一样",
+      "imageSrc": "/media/thumbs/video/bilibili-4.webp",
+      "videoUrl": "https://www.bilibili.com/video/BV1zsNuzREZE/",
+      "platform": "bilibili"
+    },
+    {
+      "id": 11,
+      "title": "A Trip to Vietnam",
+      "imageSrc": "/media/thumbs/video/a-trip-to-vietnam.webp",
+      "videoUrl": "https://www.bilibili.com/video/BV1Rcnb6oEgE/",
+      "platform": "bilibili"
+    },
+    {
+      "id": 12,
+      "title": "202308 ODP 南太小学支教记录",
+      "imageSrc": "/media/thumbs/video/odp-nantai-2023.webp",
+      "videoUrl": "https://www.bilibili.com/video/BV1nm4y1T7Ex/",
+      "platform": "bilibili"
+    },
+    {
+      "id": 13,
+      "title": "2024/01/21 搬家",
+      "imageSrc": "/media/thumbs/video/moving-2024.webp",
+      "videoUrl": "https://www.bilibili.com/video/BV17W421N71v/",
+      "platform": "bilibili"
+    }
+  ],
+  "skills": {
+    "software": [
+      { "id": "ae", "name": "Adobe After Effects" },
+      { "id": "pr", "name": "Adobe Premiere Pro" },
+      { "id": "ps", "name": "Adobe Photoshop" },
+      { "id": "lr", "name": "Lightroom" },
+      { "id": "capture-one", "name": "Capture One" },
+      { "id": "davinci", "name": "DaVinci Resolve" },
+      { "id": "fcp", "name": "Final Cut Pro" },
+      { "id": "agents", "name": "各类 Agent 的使用（OpenCode、Antigravity、Codex...）" },
+      { "id": "os", "name": "Windows & macOS 的熟练使用" },
+      { "id": "markdown", "name": "Markdown" },
+      { "id": "obs", "name": "OBS" },
+      { "id": "cavalry", "name": "Cavalry", "badge": "学习中" },
+      { "id": "blender", "name": "Blender", "badge": "学习中" }
+    ],
+    "others": [
+      { "id": "slr", "name": "单反相机" },
+      { "id": "mirrorless", "name": "微单相机" },
+      { "id": "gimbal", "name": "稳定器" },
+      { "id": "lighting", "name": "摄影布光" },
+      { "id": "coffee", "name": "咖啡豆的烘焙和冲煮" },
+      { "id": "driver-c1", "name": "C1 驾驶" }
+    ]
+  }
+}
