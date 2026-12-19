@@ -50,10 +50,6 @@ function walkImages(dirPath, out = []) {
   return out;
 }
 
-function encodeWebPath(parts) {
-  return "/" + parts.map((seg) => encodeURIComponent(seg)).join("/");
-}
-
 function isUpToDate(srcPath, destPath) {
   if (!fs.existsSync(destPath)) return false;
   return fs.statSync(destPath).mtimeMs >= fs.statSync(srcPath).mtimeMs;
@@ -88,7 +84,7 @@ function cleanOrphans(dirPath, expectedFiles) {
   return removed;
 }
 
-async function buildMedia() {
+export async function buildMedia() {
   const startTime = Date.now();
   const expectedFiles = new Set();
   let created = 0;
@@ -129,18 +125,28 @@ async function buildMedia() {
       continue;
     }
     seenHashes.set(hash, path.relative(rootDir, srcFile));
-    dedupedPhotos.push(srcFile);
+    dedupedPhotos.push({ srcFile, hash });
   }
 
   const projectMap = new Map();
 
-  await runPool(dedupedPhotos, 6, async (srcFile) => {
+  await runPool(dedupedPhotos, 6, async ({ srcFile, hash }) => {
     const rel = path.relative(PHOTO_SRC_DIR, srcFile);
     const parsed = path.parse(rel);
     const relDir = parsed.dir.split(path.sep).join("/");
+    const dirSegs = parsed.dir ? parsed.dir.split(path.sep) : [];
 
-    const thumbOut = path.join(PHOTO_THUMB_OUT, parsed.dir, `${parsed.name}.webp`);
-    const fullOut = path.join(PHOTO_FULL_OUT, parsed.dir, `${parsed.name}.webp`);
+    const preset = PROJECT_PRESETS.get(relDir);
+    const projId =
+      preset?.id ??
+      "proj-" + crypto.createHash("sha1").update(relDir).digest("hex").slice(0, 8);
+    const projTitle = preset?.title ?? (dirSegs[dirSegs.length - 1] || "摄影集");
+    const projGroup = preset?.group ?? (relDir.startsWith("TodayWellSpent") ? "tws" : "personal");
+    const projOrder = preset?.order ?? 999;
+
+    const fileStem = hash.slice(0, 12);
+    const thumbOut = path.join(PHOTO_THUMB_OUT, projId, `${fileStem}.webp`);
+    const fullOut = path.join(PHOTO_FULL_OUT, projId, `${fileStem}.webp`);
     expectedFiles.add(thumbOut);
     expectedFiles.add(fullOut);
 
@@ -173,17 +179,8 @@ async function buildMedia() {
     const width = meta.width || 1600;
     const height = meta.height || 1200;
 
-    const dirSegs = parsed.dir ? parsed.dir.split(path.sep) : [];
-    const thumbSrc = encodeWebPath(["media", "thumbs", "photography", ...dirSegs, `${parsed.name}.webp`]);
-    const fullSrc = encodeWebPath(["media", "full", "photography", ...dirSegs, `${parsed.name}.webp`]);
-
-    const preset = PROJECT_PRESETS.get(relDir);
-    const projId =
-      preset?.id ??
-      "proj-" + crypto.createHash("sha1").update(relDir).digest("hex").slice(0, 8);
-    const projTitle = preset?.title ?? (dirSegs[dirSegs.length - 1] || "摄影集");
-    const projGroup = preset?.group ?? (relDir.startsWith("TodayWellSpent") ? "tws" : "personal");
-    const projOrder = preset?.order ?? 999;
+    const thumbSrc = `/media/thumbs/photography/${projId}/${fileStem}.webp`;
+    const fullSrc = `/media/full/photography/${projId}/${fileStem}.webp`;
 
     if (!projectMap.has(relDir)) {
       projectMap.set(relDir, {
@@ -307,7 +304,9 @@ export function getRandomSixPhotos(): FilmPhotoCard[] {
   );
 }
 
-buildMedia().catch((err) => {
-  console.error(err);
-  process.exit(1);
-});
+if (process.argv[1] && path.resolve(process.argv[1]) === __filename) {
+  buildMedia().catch((err) => {
+    console.error(err);
+    process.exit(1);
+  });
+}

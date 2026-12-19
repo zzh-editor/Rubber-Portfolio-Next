@@ -2,6 +2,7 @@
 // beui.dev/components/motion/bouncy-accordion
 
 import {
+  animate,
   motion,
   useReducedMotion,
   type Transition,
@@ -9,6 +10,7 @@ import {
 import { ArrowUpRight, ChevronDown } from "lucide-react";
 import {
   useCallback,
+  useEffect,
   useId,
   useLayoutEffect,
   useRef,
@@ -103,6 +105,12 @@ function useControllableAccordionValue({
   return [currentValue, setValue] as const;
 }
 
+type AccordionRowNodes = {
+  row: HTMLDivElement;
+  section: HTMLElement;
+  content: HTMLDivElement;
+};
+
 function BouncyAccordionRow({
   item,
   open,
@@ -116,6 +124,7 @@ function BouncyAccordionRow({
   layoutTransition,
   layoutDependency,
   classNames,
+  onRegisterNodes,
   onToggle,
 }: {
   item: BouncyAccordionItem;
@@ -130,10 +139,24 @@ function BouncyAccordionRow({
   layoutTransition: Transition;
   layoutDependency: string | null;
   classNames?: BouncyAccordionClassNames;
+  onRegisterNodes: (id: string, nodes: AccordionRowNodes | null) => void;
   onToggle: () => void;
 }) {
+  const rowRef = useRef<HTMLDivElement>(null);
+  const sectionRef = useRef<HTMLElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const [contentHeight, setContentHeight] = useState(0);
+
+  useLayoutEffect(() => {
+    const row = rowRef.current;
+    const section = sectionRef.current;
+    const content = contentRef.current;
+    if (!row || !section || !content) return;
+    onRegisterNodes(item.id, { row, section, content });
+    return () => {
+      onRegisterNodes(item.id, null);
+    };
+  }, [item.id, onRegisterNodes]);
 
   useLayoutEffect(() => {
     const node = contentRef.current;
@@ -155,6 +178,7 @@ function BouncyAccordionRow({
 
   return (
     <motion.div
+      ref={rowRef}
       layout={reduce ? false : "position"}
       layoutDependency={layoutDependency}
       initial={false}
@@ -276,6 +300,7 @@ function BouncyAccordionRow({
         </motion.div>
 
         <section
+          ref={sectionRef}
           id={contentId}
           aria-labelledby={triggerId}
           aria-hidden={!open}
@@ -324,6 +349,8 @@ export function BouncyAccordion({
 }: BouncyAccordionProps) {
   const reduce = useReducedMotion();
   const baseId = useId();
+  const rowNodesRef = useRef<Map<string, AccordionRowNodes>>(new Map());
+  const scrollAnimRef = useRef<{ stop: () => void } | null>(null);
   const [activeValue, setActiveValue] = useControllableAccordionValue({
     value,
     defaultValue,
@@ -341,17 +368,122 @@ export function BouncyAccordion({
     setPrevActiveValue(activeValue);
   }
 
+  const registerRowNodes = useCallback((id: string, nodes: AccordionRowNodes | null) => {
+    if (nodes) {
+      rowNodesRef.current.set(id, nodes);
+    } else {
+      rowNodesRef.current.delete(id);
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      scrollAnimRef.current?.stop();
+      scrollAnimRef.current = null;
+    };
+  }, []);
+
   const toggleItem = useCallback(
     (id: string) => {
+      scrollAnimRef.current?.stop();
+      scrollAnimRef.current = null;
+
       if (activeValue === id) {
         if (collapsible) {
           setActiveValue(null);
         }
         return;
       }
+
+      // 在触发互斥收展前同步测量稳态几何，算出展开落定后的精确视口居中 scrollY
+      const prevIndex = items.findIndex((item) => item.id === activeValue);
+      const nextIndex = items.findIndex((item) => item.id === id);
+      const nextNodes = rowNodesRef.current.get(id);
+      let targetScroll: number | null = null;
+      let startScrollY = 0;
+
+      if (nextNodes && nextIndex >= 0 && typeof window !== "undefined") {
+        startScrollY = window.scrollY;
+        const vh = window.innerHeight;
+        const rowRect = nextNodes.row.getBoundingClientRect();
+        const curOpenSectionH = nextNodes.section.getBoundingClientRect().height;
+        const headerH = Math.max(0, rowRect.height - curOpenSectionH);
+        const targetContentH = nextNodes.content.offsetHeight;
+        const finalCardH = headerH + targetContentH;
+
+        const prevNodes =
+          prevIndex >= 0 ? rowNodesRef.current.get(items[prevIndex].id) : undefined;
+        const prevOpenSectionH = prevNodes
+          ? prevNodes.section.getBoundingClientRect().height
+          : 0;
+        const collapsedAboveH = prevIndex >= 0 && prevIndex < nextIndex ? prevOpenSectionH : 0;
+
+        let marginDeltaAbove = 0;
+        let totalMarginDelta = 0;
+        for (let k = 1; k < items.length; k++) {
+          const oldSep = k === prevIndex || k - 1 === prevIndex ? 12 : 0;
+          const newSep = k === nextIndex || k - 1 === nextIndex ? 12 : 0;
+          const delta = newSep - oldSep;
+          totalMarginDelta += delta;
+          if (k <= nextIndex) marginDeltaAbove += delta;
+        }
+
+        const finalCardTop = startScrollY + rowRect.top - collapsedAboveH + marginDeltaAbove;
+        const idealScroll =
+          finalCardH <= vh - 48
+            ? finalCardTop + finalCardH / 2 - vh / 2
+            : finalCardTop - 24;
+
+        const totalHeightDelta =
+          targetContentH - curOpenSectionH - prevOpenSectionH + totalMarginDelta;
+        const finalMaxScroll = Math.max(
+          0,
+          document.documentElement.scrollHeight + totalHeightDelta - vh
+        );
+        targetScroll = Math.max(0, Math.min(Math.round(idealScroll), finalMaxScroll));
+      }
+
       setActiveValue(id);
+
+      if (targetScroll === null || Math.abs(targetScroll - startScrollY) < 1) {
+        return;
+      }
+
+      if (reduce) {
+        requestAnimationFrame(() => {
+          window.scrollTo({ top: targetScroll, behavior: "instant" });
+        });
+        return;
+      }
+
+      const cancelOnUserScroll = () => {
+        scrollAnimRef.current?.stop();
+        scrollAnimRef.current = null;
+      };
+      const cleanupListeners = () => {
+        window.removeEventListener("wheel", cancelOnUserScroll);
+        window.removeEventListener("touchmove", cancelOnUserScroll);
+      };
+      window.addEventListener("wheel", cancelOnUserScroll, { passive: true, once: true });
+      window.addEventListener("touchmove", cancelOnUserScroll, { passive: true, once: true });
+
+      const controls = animate(startScrollY, targetScroll, {
+        duration: 0.46,
+        ease: EASE_OUT,
+        onUpdate: (value) => {
+          window.scrollTo({ top: value, behavior: "instant" });
+        },
+        onComplete: cleanupListeners,
+      });
+
+      scrollAnimRef.current = {
+        stop: () => {
+          controls.stop();
+          cleanupListeners();
+        },
+      };
     },
-    [activeValue, collapsible, setActiveValue]
+    [activeValue, collapsible, items, reduce, setActiveValue]
   );
 
   return (
@@ -381,6 +513,7 @@ export function BouncyAccordion({
             layoutTransition={layoutTransition}
             layoutDependency={activeValue}
             classNames={classNames}
+            onRegisterNodes={registerRowNodes}
             onToggle={() => toggleItem(item.id)}
           />
         );
