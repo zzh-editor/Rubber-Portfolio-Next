@@ -211,17 +211,17 @@ function BouncyAccordionRow({
           transition={{ layout: layoutTransition }}
           style={{ originY: 0 }}
           className={cn(
-            "relative flex min-h-[58px] w-full items-center justify-between gap-3 px-5 py-4 text-left transition-colors select-none",
+            "relative flex min-h-[58px] w-full items-center justify-between gap-2 sm:gap-3 px-3 py-4 sm:px-5 text-left transition-colors select-none",
             !item.disabled && "hover:bg-neutral-200/50 dark:hover:bg-neutral-800/50",
             classNames?.trigger
           )}
         >
-          <div className="flex items-center gap-3.5 min-w-0 flex-1">
+          <div className="flex items-center gap-2.5 sm:gap-3.5 min-w-0 flex-1">
             {item.icon ? (
               <span
                 aria-hidden="true"
                 className={cn(
-                  "grid size-6 shrink-0 place-items-center",
+                  "grid size-5 sm:size-6 shrink-0 place-items-center",
                   classNames?.icon
                 )}
               >
@@ -230,15 +230,15 @@ function BouncyAccordionRow({
             ) : hasAnyIcon ? (
               <span
                 aria-hidden="true"
-                className={cn("size-6 shrink-0", classNames?.icon)}
+                className={cn("size-5 sm:size-6 shrink-0", classNames?.icon)}
               />
             ) : null}
             <div className="min-w-0 flex-1">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-1 min-w-0">
+              <div className="flex flex-nowrap items-center justify-between gap-1 sm:gap-2">
+                <div className="flex items-center gap-0.5 sm:gap-1 min-w-0">
                   <h3
                     className={cn(
-                      "text-base font-semibold text-neutral-900 dark:text-neutral-100 tracking-tight",
+                      "text-[0.875rem] sm:text-base font-semibold text-neutral-900 dark:text-neutral-100 tracking-tight truncate",
                       classNames?.title
                     )}
                   >
@@ -250,7 +250,7 @@ function BouncyAccordionRow({
                       aria-controls={contentId}
                       onClick={onToggle}
                       className={cn(
-                        "text-left outline-none cursor-pointer after:content-[''] after:absolute after:inset-0",
+                        "text-left outline-none cursor-pointer truncate max-w-full after:content-[''] after:absolute after:inset-0",
                         "focus-visible:after:outline-2 focus-visible:after:outline-offset-[-2px] focus-visible:after:outline-blue-600 dark:focus-visible:after:outline-blue-400",
                         item.disabled && "cursor-not-allowed"
                       )}
@@ -265,15 +265,15 @@ function BouncyAccordionRow({
                       rel="noopener noreferrer"
                       aria-label={`访问 ${item.hrefLabel ?? ""} 官网`}
                       title={`访问 ${item.hrefLabel ?? ""} 官网`}
-                      className="relative z-10 inline-flex items-center justify-center size-6 rounded-md text-neutral-500 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-neutral-100 hover:bg-neutral-200/70 dark:hover:bg-neutral-700/70 transition-colors after:content-[''] after:absolute after:-inset-2 [@media(pointer:fine)]:after:hidden focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 dark:focus-visible:outline-blue-400"
+                      className="relative z-10 inline-flex items-center justify-center size-4 sm:size-6 shrink-0 rounded-md text-neutral-500 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-neutral-100 hover:bg-neutral-200/70 dark:hover:bg-neutral-700/70 transition-colors after:content-[''] after:absolute after:-inset-2 [@media(pointer:fine)]:after:hidden focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 dark:focus-visible:outline-blue-400"
                     >
                       <ArrowUpRight className="size-3.5" aria-hidden="true" />
                     </a>
                   ) : null}
                 </div>
-                <div className="flex items-center gap-2 shrink-0">
+                <div className="flex items-center gap-1 sm:gap-2 shrink-0">
                   {item.period ? (
-                    <span className="text-xs font-mono tabular-nums text-neutral-600 dark:text-neutral-400 shrink-0">
+                    <span className="text-[0.625rem] sm:text-xs font-mono tabular-nums tracking-tight sm:tracking-normal whitespace-nowrap text-neutral-600 dark:text-neutral-400 shrink-0">
                       {item.period}
                     </span>
                   ) : null}
@@ -282,7 +282,7 @@ function BouncyAccordionRow({
                     animate={{ rotate: open ? 180 : 0 }}
                     transition={reduce ? { duration: 0 } : CHEVRON_TRANSITION}
                     className={cn(
-                      "grid size-5 shrink-0 place-items-center text-neutral-500 dark:text-neutral-400",
+                      "grid size-4 sm:size-5 shrink-0 place-items-center text-neutral-500 dark:text-neutral-400",
                       classNames?.chevron
                     )}
                   >

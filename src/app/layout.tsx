@@ -15,11 +15,6 @@ export const metadata: Metadata = {
 
 export const viewport: Viewport = {
   viewportFit: "cover",
-  colorScheme: "light dark",
-  themeColor: [
-    { media: "(prefers-color-scheme: light)", color: "#FFFFFF" },
-    { media: "(prefers-color-scheme: dark)", color: "#0C0C0C" },
-  ],
 };
 
 export default function RootLayout({
@@ -30,9 +25,10 @@ export default function RootLayout({
   return (
     <html lang="zh-CN" suppressHydrationWarning>
       <head>
+        <meta name="theme-color" content="#FFFFFF" />
         <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
       </head>
-      <body className="min-h-screen flex flex-col antialiased transition-colors duration-300 font-sans">
+      <body className="min-h-screen flex flex-col antialiased font-sans">
         <ThemeProvider>
           {children}
         </ThemeProvider>

@@ -21,6 +21,7 @@ import {
 } from "motion/react";
 import { ModalShell } from "@/components/ui/modal-shell";
 import { EASE_OUT } from "@/lib/ease";
+import { setThemeColorOverride } from "@/lib/theme";
 import { cn } from "@/lib/utils";
 
 export interface LightboxImage {
@@ -39,6 +40,41 @@ interface ViewportRect {
   width: number;
   height: number;
 }
+
+interface PointerSample {
+  x: number;
+  y: number;
+}
+
+interface GestureState {
+  mode: "idle" | "pending" | "swipe" | "pan" | "pinch";
+  startX: number;
+  startY: number;
+  startTime: number;
+  lastX: number;
+  lastTime: number;
+  velocityX: number;
+  startPanX: number;
+  startPanY: number;
+  startedOnImage: boolean;
+  pinchStartDist: number;
+  pinchStartMidX: number;
+  pinchStartMidY: number;
+  pinchStartScale: number;
+  pinchStartPanX: number;
+  pinchStartPanY: number;
+  didPinch: boolean;
+}
+
+const MIN_PINCH_SCALE = 0.85;
+const MAX_ZOOM_SCALE = 4;
+const BUTTON_ZOOM_SCALE = 2;
+const SWIPE_START_PX = 10;
+const SWIPE_COMMIT_PX = 50;
+const SWIPE_COMMIT_VELOCITY = 0.35;
+const TAP_MAX_MOVE_PX = 10;
+const DOUBLE_TAP_MS = 280;
+const DOUBLE_TAP_DIST_PX = 24;
 
 // 临界阻尼无回弹弹簧：确保展开、切换不同比例图片、关闭归位全程无极且无抖动
 const FLIP_OPEN_SPRING = {
@@ -60,6 +96,13 @@ const FLIP_CLOSE_SPRING = {
   stiffness: 520,
   damping: 32.5,
   mass: 0.5,
+} as const;
+
+const SWIPE_SNAP_SPRING = {
+  type: "spring",
+  stiffness: 420,
+  damping: 36,
+  mass: 0.6,
 } as const;
 
 type SlideSwap = { direction: number; reduce: boolean };
@@ -90,6 +133,32 @@ const slideSwapVariants: Variants = {
 const CONTROL_CLASS =
   "relative inline-flex size-10 shrink-0 items-center justify-center rounded-full bg-white/10 text-white transition-colors hover:bg-white/20 cursor-pointer after:content-[''] after:absolute after:-inset-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white disabled:opacity-30 disabled:cursor-default";
 
+function clamp(value: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, value));
+}
+
+function createInitialGestureState(): GestureState {
+  return {
+    mode: "idle",
+    startX: 0,
+    startY: 0,
+    startTime: 0,
+    lastX: 0,
+    lastTime: 0,
+    velocityX: 0,
+    startPanX: 0,
+    startPanY: 0,
+    startedOnImage: false,
+    pinchStartDist: 1,
+    pinchStartMidX: 0,
+    pinchStartMidY: 0,
+    pinchStartScale: 1,
+    pinchStartPanX: 0,
+    pinchStartPanY: 0,
+    didPinch: false,
+  };
+}
+
 /** 查找画廊中仍位于可视区内的目标缩略图矩形 */
 function findThumbRect(photoId: string): ViewportRect | null {
   if (typeof document === "undefined") return null;
@@ -117,6 +186,17 @@ function computeTargetRect(stageRect: DOMRect, imgW: number, imgH: number): View
     top: stageRect.top + (safeH - targetH) / 2,
     width: targetW,
     height: targetH,
+  };
+}
+
+function getTwoPointerMetrics(pointers: Map<number, PointerSample>) {
+  const values = Array.from(pointers.values());
+  const a = values[0];
+  const b = values[1];
+  return {
+    dist: Math.max(1, Math.hypot(b.x - a.x, b.y - a.y)),
+    midX: (a.x + b.x) / 2,
+    midY: (a.y + b.y) / 2,
   };
 }
 
@@ -207,29 +287,43 @@ export function PhotoLightbox({
   const isVisible = Boolean(displayImage);
 
   const stageRef = useRef<HTMLDivElement>(null);
-  const swipeRef = useRef<{ x: number; y: number } | null>(null);
+  const imageContentRef = useRef<HTMLDivElement>(null);
   const prevOpenIdRef = useRef<string | null>(null);
+  const pointersRef = useRef<Map<number, PointerSample>>(new Map());
+  const gestureRef = useRef<GestureState>(createInitialGestureState());
+  const lastTapRef = useRef<{ time: number; x: number; y: number } | null>(null);
   const reduce = useReducedMotion() ?? false;
 
   const [stageBox, setStageBox] = useState<ViewportRect | null>(null);
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
-  const [zoomState, setZoomState] = useState<{ id: string | null; zoomed: boolean }>({
+  const [zoomState, setZoomState] = useState<{
+    id: string | null;
+    zoomed: boolean;
+    pinching: boolean;
+  }>({
     id: null,
     zoomed: false,
+    pinching: false,
   });
   const [swapState, setSwapState] = useState<{ forId: string | null; direction: number }>({
     forId: null,
     direction: 0,
   });
 
-  const zoom = Boolean(displayId && zoomState.id === displayId && zoomState.zoomed);
+  const isZoomed = Boolean(
+    activeId && !isClosing && zoomState.id === activeId && zoomState.zoomed
+  );
+  const isPinching = Boolean(
+    activeId && !isClosing && zoomState.id === activeId && zoomState.pinching
+  );
   const direction = displayId && swapState.forId === displayId ? swapState.direction : 0;
 
-  // GPU 合成层 FLIP 状态：基础尺寸仅在目标切换时赋值，过渡帧全程只动画 tx/ty/sx/sy（零重排、零 Layout Shift）
+  // GPU 合成层 FLIP 状态：基础尺寸仅在目标切换时赋值，过渡帧全程只动画 transform
   const baseW = useMotionValue(320);
   const baseH = useMotionValue(240);
   const tx = useMotionValue(0);
   const ty = useMotionValue(0);
+  const swipeX = useMotionValue(0);
   const sx = useMotionValue(1);
   const sy = useMotionValue(1);
   const boxRadius = useMotionValue(12);
@@ -237,8 +331,10 @@ export function PhotoLightbox({
   const chromeOpacity = useMotionValue(0);
   const panX = useMotionValue(0);
   const panY = useMotionValue(0);
+  const zoomScale = useMotionValue(1);
 
-  const boxTransform = useMotionTemplate`translate3d(${tx}px, ${ty}px, 0px) scale(${sx}, ${sy})`;
+  const combinedTx = useTransform([tx, swipeX], ([x, dx]) => Number(x) + Number(dx));
+  const boxTransform = useMotionTemplate`translate3d(${combinedTx}px, ${ty}px, 0px) scale(${sx}, ${sy})`;
   const boxBorderRadius = useTransform([boxRadius, sx, sy], ([r, x, y]) => {
     const rx = Number(r) / Math.max(Number(x) || 1, 0.08);
     const ry = Number(r) / Math.max(Number(y) || 1, 0.08);
@@ -251,18 +347,118 @@ export function PhotoLightbox({
     return `scale(${(cover / safeX).toFixed(5)}, ${(cover / safeY).toFixed(5)})`;
   });
 
+  // 全屏暗色灯箱打开期间同步 Safari 状态栏与地址栏为纯黑
+  useEffect(() => {
+    if (isVisible && !isClosing) {
+      setThemeColorOverride("#0a0a0a");
+      return () => {
+        setThemeColorOverride(null);
+      };
+    }
+    setThemeColorOverride(null);
+  }, [isVisible, isClosing]);
+
+  const getPanBounds = useCallback(
+    (scale: number) => {
+      if (!displayImage) return { x: 0, y: 0 };
+      const viewportW = typeof window !== "undefined" ? window.innerWidth : 390;
+      const viewportH = typeof window !== "undefined" ? window.innerHeight : 844;
+      const stageW = stageBox?.width ?? viewportW;
+      const stageH = stageBox?.height ?? viewportH;
+      const target = computeTargetRect(
+        new DOMRect(stageBox?.left ?? 0, stageBox?.top ?? 0, stageW, stageH),
+        displayImage.width,
+        displayImage.height
+      );
+      return {
+        x: Math.max(0, (target.width * scale - stageW) / 2),
+        y: Math.max(0, (target.height * scale - stageH) / 2),
+      };
+    },
+    [displayImage, stageBox]
+  );
+
+  const getImageCenter = useCallback(() => {
+    if (displayImage && stageBox) {
+      const target = computeTargetRect(
+        new DOMRect(stageBox.left, stageBox.top, stageBox.width, stageBox.height),
+        displayImage.width,
+        displayImage.height
+      );
+      return {
+        x: target.left + target.width / 2,
+        y: target.top + target.height / 2,
+      };
+    }
+    return {
+      x: tx.get() + baseW.get() / 2,
+      y: ty.get() + baseH.get() / 2,
+    };
+  }, [displayImage, stageBox, tx, ty, baseW, baseH]);
+
+  const animateZoomTo = useCallback(
+    (nextScale: number, anchorX?: number, anchorY?: number) => {
+      const clampedScale = clamp(nextScale, 1, MAX_ZOOM_SCALE);
+      let nextPanX = 0;
+      let nextPanY = 0;
+
+      if (clampedScale > 1.02) {
+        const curScale = Math.max(zoomScale.get(), 0.01);
+        const curPanX = panX.get();
+        const curPanY = panY.get();
+        const bounds = getPanBounds(clampedScale);
+
+        if (anchorX !== undefined && anchorY !== undefined) {
+          const center = getImageCenter();
+          const dx = anchorX - center.x;
+          const dy = anchorY - center.y;
+          nextPanX = dx - (dx - curPanX) * (clampedScale / curScale);
+          nextPanY = dy - (dy - curPanY) * (clampedScale / curScale);
+        } else {
+          nextPanX = curPanX * (clampedScale / curScale);
+          nextPanY = curPanY * (clampedScale / curScale);
+        }
+        nextPanX = clamp(nextPanX, -bounds.x, bounds.x);
+        nextPanY = clamp(nextPanY, -bounds.y, bounds.y);
+      }
+
+      setZoomState({ id: displayId, zoomed: clampedScale > 1.02, pinching: false });
+
+      if (reduce) {
+        zoomScale.jump(clampedScale);
+        panX.jump(nextPanX);
+        panY.jump(nextPanY);
+        return;
+      }
+
+      const opts = { duration: 0.24, ease: EASE_OUT } as const;
+      animate(zoomScale, clampedScale, opts);
+      animate(panX, nextPanX, opts);
+      animate(panY, nextPanY, opts);
+    },
+    [displayId, getImageCenter, getPanBounds, panX, panY, reduce, zoomScale]
+  );
+
+  const resetGestureMotionValues = useCallback(() => {
+    pointersRef.current.clear();
+    gestureRef.current = createInitialGestureState();
+    swipeX.jump(0);
+    panX.jump(0);
+    panY.jump(0);
+    zoomScale.jump(1);
+  }, [panX, panY, swipeX, zoomScale]);
+
   const move = useCallback(
     (dir: -1 | 1) => {
       if (isClosing || displayIndex < 0) return;
       const next = images[displayIndex + dir];
       if (!next) return;
-      panX.set(0);
-      panY.set(0);
-      setZoomState({ id: next.id, zoomed: false });
+      resetGestureMotionValues();
+      setZoomState({ id: next.id, zoomed: false, pinching: false });
       setSwapState({ forId: next.id, direction: dir });
       onSelect(next.id);
     },
-    [isClosing, displayIndex, images, onSelect, panX, panY]
+    [isClosing, displayIndex, images, onSelect, resetGestureMotionValues]
   );
 
   // 相邻大图静默预加载，降低左右切图解码延迟
@@ -291,7 +487,7 @@ export function PhotoLightbox({
     return () => ro.disconnect();
   }, [isVisible]);
 
-  // 窗口尺寸变化时在稳态下无动画修正承载框坐标
+  // 窗口尺寸变化时在稳态下无动画修正承载框坐标并夹紧平移量
   useLayoutEffect(() => {
     if (!displayImage || isClosing || !stageBox || prevOpenIdRef.current !== displayImage.id) {
       return;
@@ -307,27 +503,16 @@ export function PhotoLightbox({
     ty.jump(target.top);
     sx.jump(1);
     sy.jump(1);
-  }, [stageBox, displayImage, isClosing, baseW, baseH, tx, ty, sx, sy]);
+    const scale = zoomScale.get();
+    const bounds = getPanBounds(scale);
+    panX.jump(clamp(panX.get(), -bounds.x, bounds.x));
+    panY.jump(clamp(panY.get(), -bounds.y, bounds.y));
+  }, [stageBox, displayImage, isClosing, baseW, baseH, tx, ty, sx, sy, zoomScale, getPanBounds, panX, panY]);
 
-  // 切图或缩放切换时复位平移量
+  // 切图时复位缩放与滑屏偏移（isZoomed/isPinching 已随 activeId 自动归位）
   useLayoutEffect(() => {
-    panX.set(0);
-    panY.set(0);
-    swipeRef.current = null;
-  }, [displayId, zoom, panX, panY]);
-
-  const panBounds = useMemo(() => {
-    if (!displayImage || !stageBox) return { x: 0, y: 0 };
-    const target = computeTargetRect(
-      new DOMRect(stageBox.left, stageBox.top, stageBox.width, stageBox.height),
-      displayImage.width,
-      displayImage.height
-    );
-    return {
-      x: Math.max(0, target.width / 2),
-      y: Math.max(0, target.height / 2),
-    };
-  }, [displayImage, stageBox]);
+    resetGestureMotionValues();
+  }, [displayId, resetGestureMotionValues]);
 
   // 核心 FLIP 生命周期：打开展开、切换不同比例图片平滑变形、关闭无极归位
   useLayoutEffect(() => {
@@ -339,9 +524,12 @@ export function PhotoLightbox({
     const stage = stageRef.current;
     if (!stage) return;
 
-    // 1. 关闭归位态：滚动确保目标缩略图位于可视区，再由当前实时屏幕矩阵飞回缩略图
+    // 1. 关闭归位态：滚动确保目标缩略图位于可视区，同时把缩放/平移/滑屏复位并飞回缩略图
     if (isClosing) {
       let cancelled = false;
+      pointersRef.current.clear();
+      gestureRef.current = createInitialGestureState();
+
       const thumbEl = document.querySelector<HTMLElement>(`[data-photo-id="${displayImage.id}"]`);
       thumbEl?.scrollIntoView({ block: "nearest", behavior: "instant" });
       const destRect = findThumbRect(displayImage.id);
@@ -361,6 +549,10 @@ export function PhotoLightbox({
       };
 
       if (reduce) {
+        swipeX.jump(0);
+        panX.jump(0);
+        panY.jump(0);
+        zoomScale.jump(1);
         chromeOpacity.jump(0);
         boxOpacity.jump(0);
         prevOpenIdRef.current = null;
@@ -370,6 +562,10 @@ export function PhotoLightbox({
 
       const anims = [
         animate(chromeOpacity, 0, { duration: 0.22, ease: EASE_OUT }),
+        animate(swipeX, 0, FLIP_CLOSE_SPRING),
+        animate(panX, 0, FLIP_CLOSE_SPRING),
+        animate(panY, 0, FLIP_CLOSE_SPRING),
+        animate(zoomScale, 1, FLIP_CLOSE_SPRING),
         animate(tx, dest.left, FLIP_CLOSE_SPRING),
         animate(ty, dest.top, FLIP_CLOSE_SPRING),
         animate(sx, dest.width / bw, FLIP_CLOSE_SPRING),
@@ -408,6 +604,10 @@ export function PhotoLightbox({
         width: targetW * 0.9,
         height: targetH * 0.9,
       };
+      swipeX.jump(0);
+      panX.jump(0);
+      panY.jump(0);
+      zoomScale.jump(1);
       baseW.jump(targetW);
       baseH.jump(targetH);
       tx.jump(start.left);
@@ -486,8 +686,12 @@ export function PhotoLightbox({
     baseH,
     tx,
     ty,
+    swipeX,
     sx,
     sy,
+    panX,
+    panY,
+    zoomScale,
     boxRadius,
     boxOpacity,
     chromeOpacity,
@@ -506,7 +710,7 @@ export function PhotoLightbox({
       ) {
         return;
       }
-      if (zoom && event.target instanceof Element && event.target.hasAttribute("data-zoom-pan")) {
+      if (isZoomed && event.target instanceof Element && event.target.hasAttribute("data-zoom-pan")) {
         return;
       }
       if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
@@ -516,9 +720,275 @@ export function PhotoLightbox({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [activeId, isClosing, zoom, move]);
+  }, [activeId, isClosing, isZoomed, move]);
+
+  const isPointInImage = useCallback((clientX: number, clientY: number) => {
+    const el = imageContentRef.current;
+    if (!el) return false;
+    const r = el.getBoundingClientRect();
+    return clientX >= r.left && clientX <= r.right && clientY >= r.top && clientY <= r.bottom;
+  }, []);
+
+  const handleSurfacePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (isClosing) return;
+    if (event.pointerType === "mouse" && event.button !== 0) return;
+    if (
+      event.target instanceof Element &&
+      event.target.closest("[data-lightbox-chrome], button, a, input, select, textarea")
+    ) {
+      return;
+    }
+
+    try {
+      event.currentTarget.setPointerCapture(event.pointerId);
+    } catch {
+      // 某些合成事件不支持 pointer capture
+    }
+
+    const pointers = pointersRef.current;
+    pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    const g = gestureRef.current;
+
+    if (pointers.size === 2) {
+      const { dist, midX, midY } = getTwoPointerMetrics(pointers);
+      swipeX.jump(0);
+      g.mode = "pinch";
+      g.didPinch = true;
+      g.pinchStartDist = dist;
+      g.pinchStartMidX = midX;
+      g.pinchStartMidY = midY;
+      g.pinchStartScale = zoomScale.get();
+      g.pinchStartPanX = panX.get();
+      g.pinchStartPanY = panY.get();
+      setZoomState((prev) => ({
+        id: displayId,
+        zoomed: prev.id === displayId ? prev.zoomed : false,
+        pinching: true,
+      }));
+      return;
+    }
+
+    if (pointers.size === 1) {
+      const now = performance.now();
+      const targetInImage =
+        event.target instanceof Element && Boolean(event.target.closest("[data-lightbox-image]"));
+      g.mode = "pending";
+      g.startX = event.clientX;
+      g.startY = event.clientY;
+      g.startTime = now;
+      g.lastX = event.clientX;
+      g.lastTime = now;
+      g.velocityX = 0;
+      g.startPanX = panX.get();
+      g.startPanY = panY.get();
+      g.startedOnImage = targetInImage || isPointInImage(event.clientX, event.clientY);
+      g.didPinch = false;
+    }
+  };
+
+  const handleSurfacePointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (isClosing) return;
+    const pointers = pointersRef.current;
+    if (!pointers.has(event.pointerId)) return;
+    pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    const g = gestureRef.current;
+
+    if (pointers.size >= 2) {
+      if (g.mode !== "pinch") {
+        const { dist, midX, midY } = getTwoPointerMetrics(pointers);
+        g.mode = "pinch";
+        g.didPinch = true;
+        g.pinchStartDist = dist;
+        g.pinchStartMidX = midX;
+        g.pinchStartMidY = midY;
+        g.pinchStartScale = zoomScale.get();
+        g.pinchStartPanX = panX.get();
+        g.pinchStartPanY = panY.get();
+      }
+      const { dist, midX, midY } = getTwoPointerMetrics(pointers);
+      const nextScale = clamp(
+        g.pinchStartScale * (dist / g.pinchStartDist),
+        MIN_PINCH_SCALE,
+        MAX_ZOOM_SCALE
+      );
+      const center = getImageCenter();
+      const dx0 = g.pinchStartMidX - center.x;
+      const dy0 = g.pinchStartMidY - center.y;
+      const dx1 = midX - center.x;
+      const dy1 = midY - center.y;
+      const ratio = nextScale / Math.max(g.pinchStartScale, 0.01);
+      const rawPanX = dx1 - (dx0 - g.pinchStartPanX) * ratio;
+      const rawPanY = dy1 - (dy0 - g.pinchStartPanY) * ratio;
+      const bounds = getPanBounds(nextScale);
+
+      zoomScale.jump(nextScale);
+      panX.jump(clamp(rawPanX, -bounds.x, bounds.x));
+      panY.jump(clamp(rawPanY, -bounds.y, bounds.y));
+      setZoomState({ id: displayId, zoomed: nextScale > 1.02, pinching: true });
+      return;
+    }
+
+    const dx = event.clientX - g.startX;
+    const dy = event.clientY - g.startY;
+    const now = performance.now();
+    const dt = now - g.lastTime;
+    if (dt > 0) {
+      g.velocityX = (event.clientX - g.lastX) / dt;
+      g.lastX = event.clientX;
+      g.lastTime = now;
+    }
+
+    if (g.mode === "pending") {
+      const dist = Math.hypot(dx, dy);
+      if (zoomScale.get() > 1.02) {
+        if (dist > 4) {
+          g.mode = "pan";
+        }
+      } else if (Math.abs(dx) > SWIPE_START_PX && Math.abs(dx) > Math.abs(dy) * 1.15) {
+        g.mode = "swipe";
+      } else if (dist > SWIPE_START_PX * 1.5 && Math.abs(dy) > Math.abs(dx) * 1.5) {
+        // 垂直大幅拖动不触发切图也不误关灯箱
+        g.mode = "idle";
+      }
+    }
+
+    if (g.mode === "pan") {
+      const bounds = getPanBounds(zoomScale.get());
+      panX.jump(clamp(g.startPanX + dx, -bounds.x, bounds.x));
+      panY.jump(clamp(g.startPanY + dy, -bounds.y, bounds.y));
+      return;
+    }
+
+    if (g.mode === "swipe") {
+      const atFirst = displayIndex <= 0 && dx > 0;
+      const atLast = displayIndex >= images.length - 1 && dx < 0;
+      const damp = atFirst || atLast ? 0.35 : 1;
+      swipeX.jump(dx * damp);
+    }
+  };
+
+  const handleSurfacePointerEnd = (
+    event: React.PointerEvent<HTMLDivElement>,
+    cancelled: boolean
+  ) => {
+    const pointers = pointersRef.current;
+    if (!pointers.has(event.pointerId)) return;
+    pointers.delete(event.pointerId);
+
+    try {
+      if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+        event.currentTarget.releasePointerCapture(event.pointerId);
+      }
+    } catch {
+      // 忽略释放异常
+    }
+
+    const g = gestureRef.current;
+
+    // 双指松开其中一指后若仍处于放大态，无缝转入单指平移
+    if (pointers.size === 1) {
+      const remaining = Array.from(pointers.values())[0];
+      const curScale = zoomScale.get();
+      if (curScale < 1.05) {
+        setZoomState({ id: displayId, zoomed: curScale > 1.02, pinching: false });
+      }
+      g.mode = curScale > 1.02 ? "pan" : "idle";
+      g.startX = remaining.x;
+      g.startY = remaining.y;
+      g.lastX = remaining.x;
+      g.lastTime = performance.now();
+      g.startPanX = panX.get();
+      g.startPanY = panY.get();
+      return;
+    }
+
+    if (pointers.size > 1) return;
+
+    const endMode = g.mode;
+    const dx = event.clientX - g.startX;
+    const dy = event.clientY - g.startY;
+    const totalMove = Math.hypot(dx, dy);
+    const velocityX = g.velocityX;
+    const startedOnImage = g.startedOnImage;
+    const didPinch = g.didPinch;
+    g.mode = "idle";
+    g.didPinch = false;
+
+    if (isClosing) return;
+
+    if (didPinch || endMode === "pinch") {
+      const curScale = zoomScale.get();
+      setZoomState({ id: displayId, zoomed: curScale >= 1.05, pinching: false });
+      if (curScale < 1.05) {
+        animateZoomTo(1);
+      } else {
+        const bounds = getPanBounds(curScale);
+        const clampedX = clamp(panX.get(), -bounds.x, bounds.x);
+        const clampedY = clamp(panY.get(), -bounds.y, bounds.y);
+        if (reduce) {
+          panX.jump(clampedX);
+          panY.jump(clampedY);
+        } else {
+          animate(panX, clampedX, { duration: 0.18, ease: EASE_OUT });
+          animate(panY, clampedY, { duration: 0.18, ease: EASE_OUT });
+        }
+      }
+      return;
+    }
+
+    if (endMode === "swipe") {
+      if (!cancelled) {
+        const canPrev = displayIndex > 0;
+        const canNext = displayIndex >= 0 && displayIndex < images.length - 1;
+        if ((dx < -SWIPE_COMMIT_PX || velocityX < -SWIPE_COMMIT_VELOCITY) && canNext) {
+          move(1);
+          return;
+        }
+        if ((dx > SWIPE_COMMIT_PX || velocityX > SWIPE_COMMIT_VELOCITY) && canPrev) {
+          move(-1);
+          return;
+        }
+      }
+      if (reduce) {
+        swipeX.jump(0);
+      } else {
+        animate(swipeX, 0, SWIPE_SNAP_SPRING);
+      }
+      return;
+    }
+
+    if (endMode === "pan" || cancelled) {
+      return;
+    }
+
+    if (endMode === "pending" && totalMove < TAP_MAX_MOVE_PX) {
+      if (startedOnImage || isPointInImage(event.clientX, event.clientY)) {
+        const now = performance.now();
+        const prev = lastTapRef.current;
+        if (
+          prev &&
+          now - prev.time < DOUBLE_TAP_MS &&
+          Math.hypot(event.clientX - prev.x, event.clientY - prev.y) < DOUBLE_TAP_DIST_PX
+        ) {
+          lastTapRef.current = null;
+          if (zoomScale.get() > 1.02) {
+            animateZoomTo(1);
+          } else {
+            animateZoomTo(BUTTON_ZOOM_SCALE, event.clientX, event.clientY);
+          }
+        } else {
+          lastTapRef.current = { time: now, x: event.clientX, y: event.clientY };
+        }
+        return;
+      }
+
+      lastTapRef.current = null;
+      onClose();
+    }
+  };
 
   const isFailed = displayImage ? failedSrc === displayImage.src : false;
+  const allowOverflow = (isZoomed || isPinching) && !isClosing;
 
   return (
     <ModalShell
@@ -532,35 +1002,124 @@ export function PhotoLightbox({
       }}
       ariaLabel={label}
       pauseBackgroundMedia
-      className="fixed inset-0 m-0 h-dvh w-screen max-h-none max-w-none border-0 bg-transparent p-0 overflow-hidden text-white select-none backdrop:bg-transparent"
-      onPointerDownCapture={(event) => {
-        const target = event.target;
-        if (
-          target instanceof Element &&
-          !target.closest("button, a, input, select, textarea, [data-lightbox-content]")
-        ) {
-          event.preventDefault();
-          onClose();
-        }
-      }}
+      className="fixed inset-0 m-0 h-full w-full max-h-none max-w-none border-0 bg-transparent p-0 overflow-hidden text-white select-none backdrop:bg-transparent"
     >
       {isVisible && displayImage && (
         <>
-          {/* 不透明纯黑遮罩层（随打开/关闭柔和渐显渐隐，稳态 100% 不透明零穿帮） */}
-          <motion.div
-            aria-hidden="true"
-            onClick={onClose}
-            style={{ opacity: chromeOpacity }}
-            className="fixed inset-0 bg-neutral-950"
-          />
+          {/* 全屏手势层：统一接管黑边关闭、单指滑屏、放大平移、双指缩放与双击缩放 */}
+          <div
+            onPointerDown={handleSurfacePointerDown}
+            onPointerMove={handleSurfacePointerMove}
+            onPointerUp={(e) => handleSurfacePointerEnd(e, false)}
+            onPointerCancel={(e) => handleSurfacePointerEnd(e, true)}
+            style={{ touchAction: "none" }}
+            className={cn(
+              "fixed inset-0 z-[4] select-none",
+              isZoomed ? "cursor-grab active:cursor-grabbing" : "cursor-default"
+            )}
+          >
+            {/* 不透明纯黑遮罩层（随打开/关闭柔和渐显渐隐，稳态 100% 不透明零穿帮） */}
+            <motion.div
+              aria-hidden="true"
+              style={{ opacity: chromeOpacity }}
+              className="fixed inset-0 bg-neutral-950 pointer-events-none"
+            />
 
-          {/* 顶部页码、透明舞台测量盒、缩放钮与底部栏 */}
-          <div className={cn("pointer-events-none fixed inset-3 sm:inset-6 z-10", isClosing && "pointer-events-none")}>
-            <div className="flex h-full flex-col pointer-events-auto">
+            {/* 浮动 FLIP 图片承载框：纯 GPU transform 弹簧比例形变 + 反向等比防拉伸 + 方向微滑淡入淡出 */}
+            <motion.div
+              data-lightbox-content=""
+              style={{
+                position: "fixed",
+                left: 0,
+                top: 0,
+                width: baseW,
+                height: baseH,
+                transform: boxTransform,
+                transformOrigin: "0 0",
+                borderRadius: allowOverflow ? 0 : boxBorderRadius,
+                opacity: boxOpacity,
+                willChange: "transform",
+                overflow: allowOverflow ? "visible" : "hidden",
+                zIndex: 5,
+              }}
+              className={cn(
+                "select-none",
+                !allowOverflow && "shadow-2xl",
+                isClosing && "pointer-events-none"
+              )}
+            >
               <motion.div
-                data-lightbox-content=""
+                style={{ transform: innerCounterTransform }}
+                className="absolute inset-0 origin-center"
+              >
+                <AnimatePresence initial={false} custom={{ direction, reduce }}>
+                  <motion.div
+                    key={displayImage.id}
+                    custom={{ direction, reduce }}
+                    variants={slideSwapVariants}
+                    initial={direction === 0 ? false : "enter"}
+                    animate="visible"
+                    exit="exit"
+                    className="absolute inset-0"
+                  >
+                    <motion.div
+                      ref={imageContentRef}
+                      data-lightbox-image=""
+                      style={{
+                        x: panX,
+                        y: panY,
+                        scale: zoomScale,
+                        transformOrigin: "center center",
+                        willChange: "transform",
+                      }}
+                      className="relative size-full"
+                    >
+                      {displayImage.thumbnailSrc && (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img
+                          src={displayImage.thumbnailSrc}
+                          alt=""
+                          aria-hidden="true"
+                          draggable={false}
+                          className="absolute inset-0 block size-full object-cover select-none pointer-events-none"
+                        />
+                      )}
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={displayImage.src}
+                        alt={displayImage.alt}
+                        width={displayImage.width}
+                        height={displayImage.height}
+                        draggable={false}
+                        onError={() => setFailedSrc(displayImage.src)}
+                        className="relative block size-full object-cover select-none pointer-events-none"
+                      />
+                      {isFailed && (
+                        <p
+                          role="status"
+                          className="absolute inset-0 flex items-center justify-center bg-neutral-900 p-4 text-center text-sm text-white"
+                        >
+                          无法加载该图片。
+                        </p>
+                      )}
+                    </motion.div>
+                  </motion.div>
+                </AnimatePresence>
+              </motion.div>
+            </motion.div>
+          </div>
+
+          {/* 顶部页码、透明舞台测量盒、缩放钮与底部栏（外层 pointer-events-none，仅交互按钮拦截事件） */}
+          <div
+            className={cn(
+              "pointer-events-none fixed top-[max(0.75rem,env(safe-area-inset-top))] bottom-[max(0.75rem,env(safe-area-inset-bottom))] left-[max(0.75rem,env(safe-area-inset-left))] right-[max(0.75rem,env(safe-area-inset-right))] sm:inset-6 z-10",
+              isClosing && "pointer-events-none"
+            )}
+          >
+            <div className="flex h-full flex-col pointer-events-none">
+              <motion.div
                 style={{ opacity: chromeOpacity }}
-                className="relative z-10 flex items-center justify-between gap-3 pb-3"
+                className="relative z-10 flex items-center justify-between gap-3 pb-3 pointer-events-none"
               >
                 <span
                   aria-live="polite"
@@ -570,9 +1129,10 @@ export function PhotoLightbox({
                 </span>
                 <button
                   type="button"
+                  data-lightbox-chrome=""
                   onClick={onClose}
                   aria-label="关闭大图"
-                  className={CONTROL_CLASS}
+                  className={cn(CONTROL_CLASS, "pointer-events-auto")}
                 >
                   <X size={18} aria-hidden="true" />
                 </button>
@@ -584,12 +1144,13 @@ export function PhotoLightbox({
               >
                 <motion.button
                   type="button"
+                  data-lightbox-chrome=""
                   data-zoom-pan=""
-                  aria-label={zoom ? "还原缩放" : "放大图片"}
-                  aria-pressed={zoom}
+                  aria-label={isZoomed ? "还原缩放" : "放大图片"}
+                  aria-pressed={isZoomed}
                   style={{ opacity: chromeOpacity }}
                   onKeyDown={(event) => {
-                    if (!zoom) return;
+                    if (!isZoomed) return;
                     const dx =
                       event.key === "ArrowLeft" ? -40 : event.key === "ArrowRight" ? 40 : 0;
                     const dy =
@@ -597,31 +1158,38 @@ export function PhotoLightbox({
                     if (!dx && !dy) return;
                     event.preventDefault();
                     event.stopPropagation();
-                    panX.set(Math.max(-panBounds.x, Math.min(panBounds.x, panX.get() + dx)));
-                    panY.set(Math.max(-panBounds.y, Math.min(panBounds.y, panY.get() + dy)));
+                    const bounds = getPanBounds(zoomScale.get());
+                    panX.set(clamp(panX.get() + dx, -bounds.x, bounds.x));
+                    panY.set(clamp(panY.get() + dy, -bounds.y, bounds.y));
                   }}
                   onClick={() => {
-                    panX.set(0);
-                    panY.set(0);
-                    setZoomState({ id: displayImage.id, zoomed: !zoom });
+                    if (isZoomed) {
+                      animateZoomTo(1);
+                    } else {
+                      animateZoomTo(BUTTON_ZOOM_SCALE);
+                    }
                   }}
                   className={cn(CONTROL_CLASS, "pointer-events-auto absolute bottom-0 right-0 z-20")}
                 >
-                  {zoom ? <Minus size={18} aria-hidden="true" /> : <Plus size={18} aria-hidden="true" />}
+                  {isZoomed ? (
+                    <Minus size={18} aria-hidden="true" />
+                  ) : (
+                    <Plus size={18} aria-hidden="true" />
+                  )}
                 </motion.button>
               </div>
 
               <motion.div
-                data-lightbox-content=""
                 style={{ opacity: chromeOpacity }}
-                className="relative z-10 flex items-center justify-between gap-3 pt-3"
+                className="relative z-10 flex items-center justify-between gap-3 pt-3 pointer-events-none"
               >
                 <button
                   type="button"
+                  data-lightbox-chrome=""
                   aria-label="上一张"
                   disabled={displayIndex <= 0}
                   onClick={() => move(-1)}
-                  className={CONTROL_CLASS}
+                  className={cn(CONTROL_CLASS, "pointer-events-auto")}
                 >
                   <ChevronLeft size={18} aria-hidden="true" />
                 </button>
@@ -630,118 +1198,17 @@ export function PhotoLightbox({
                 </div>
                 <button
                   type="button"
+                  data-lightbox-chrome=""
                   aria-label="下一张"
                   disabled={displayIndex < 0 || displayIndex >= images.length - 1}
                   onClick={() => move(1)}
-                  className={CONTROL_CLASS}
+                  className={cn(CONTROL_CLASS, "pointer-events-auto")}
                 >
                   <ChevronRight size={18} aria-hidden="true" />
                 </button>
               </motion.div>
             </div>
           </div>
-
-          {/* 浮动 FLIP 图片承载框：纯 GPU transform 弹簧比例形变 + 反向等比防拉伸 + 方向微滑淡入淡出 */}
-          <motion.div
-            data-lightbox-content=""
-            style={{
-              position: "fixed",
-              left: 0,
-              top: 0,
-              width: baseW,
-              height: baseH,
-              transform: boxTransform,
-              transformOrigin: "0 0",
-              borderRadius: boxBorderRadius,
-              opacity: boxOpacity,
-              willChange: "transform",
-              overflow: "hidden",
-              zIndex: 5,
-            }}
-            className={cn("select-none shadow-2xl", isClosing && "pointer-events-none")}
-          >
-            <motion.div
-              style={{ transform: innerCounterTransform }}
-              className="absolute inset-0 origin-center"
-            >
-              <AnimatePresence initial={false} custom={{ direction, reduce }}>
-                <motion.div
-                  key={displayImage.id}
-                  custom={{ direction, reduce }}
-                  variants={slideSwapVariants}
-                  initial={direction === 0 ? false : "enter"}
-                  animate="visible"
-                  exit="exit"
-                  className="absolute inset-0"
-                >
-                  {displayImage.thumbnailSrc && (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img
-                      src={displayImage.thumbnailSrc}
-                      alt=""
-                      aria-hidden="true"
-                      draggable={false}
-                      className="absolute inset-0 block size-full object-cover select-none"
-                    />
-                  )}
-                  <motion.img
-                    src={displayImage.src}
-                    alt={displayImage.alt}
-                    width={displayImage.width}
-                    height={displayImage.height}
-                    draggable={false}
-                    onError={() => setFailedSrc(displayImage.src)}
-                    drag
-                    dragListener={zoom}
-                    dragConstraints={{
-                      left: -panBounds.x,
-                      right: panBounds.x,
-                      top: -panBounds.y,
-                      bottom: panBounds.y,
-                    }}
-                    dragElastic={0.08}
-                    dragMomentum={false}
-                    animate={{ scale: zoom ? 2 : 1 }}
-                    transition={reduce ? { duration: 0 } : { duration: 0.24, ease: EASE_OUT }}
-                    onPointerDown={(event) => {
-                      event.preventDefault();
-                      if (!zoom && event.isPrimary) {
-                        swipeRef.current = { x: event.clientX, y: event.clientY };
-                      }
-                    }}
-                    onPointerUp={(event) => {
-                      const start = swipeRef.current;
-                      swipeRef.current = null;
-                      if (!start || zoom) return;
-                      const dx = event.clientX - start.x;
-                      const dy = event.clientY - start.y;
-                      if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5) {
-                        move(dx < 0 ? 1 : -1);
-                      }
-                    }}
-                    onPointerCancel={() => {
-                      swipeRef.current = null;
-                    }}
-                    className="relative block size-full object-cover select-none"
-                    style={{
-                      x: panX,
-                      y: panY,
-                      touchAction: zoom ? "none" : "pan-y",
-                      cursor: zoom ? "grab" : undefined,
-                    }}
-                  />
-                  {isFailed && (
-                    <p
-                      role="status"
-                      className="absolute inset-0 flex items-center justify-center bg-neutral-900 p-4 text-center text-sm text-white"
-                    >
-                      无法加载该图片。
-                    </p>
-                  )}
-                </motion.div>
-              </AnimatePresence>
-            </motion.div>
-          </motion.div>
         </>
       )}
     </ModalShell>

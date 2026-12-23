@@ -1,7 +1,11 @@
 "use client";
 
 import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
-import { getAudioContext, retainAudioContext } from "@/lib/audio-context";
+import {
+  onAudioContextUnlocked,
+  retainAudioContext,
+  unlockAudioContext,
+} from "@/lib/audio-context";
 
 export interface UseSoundOptions {
   enabled?: boolean;
@@ -10,26 +14,94 @@ export interface UseSoundOptions {
 }
 
 const MASTER_GAIN = 0.85;
-const bufferCache = new WeakMap<BaseAudioContext, Map<string, Promise<AudioBuffer | null>>>();
+const rawBufferCache = new Map<string, Promise<ArrayBuffer | null>>();
+const decodingCache = new WeakMap<BaseAudioContext, Map<string, Promise<AudioBuffer | null>>>();
+const decodedBufferCache = new WeakMap<BaseAudioContext, Map<string, AudioBuffer>>();
 
-function loadBuffer(ctx: BaseAudioContext, src: string): Promise<AudioBuffer | null> {
-  let map = bufferCache.get(ctx);
-  if (!map) {
-    map = new Map();
-    bufferCache.set(ctx, map);
-  }
-  const existing = map.get(src);
+function fetchRawAudio(src: string): Promise<ArrayBuffer | null> {
+  const existing = rawBufferCache.get(src);
   if (existing) return existing;
 
   const promise = fetch(src)
     .then((res) => (res.ok ? res.arrayBuffer() : Promise.reject(new Error(`HTTP ${res.status}`))))
-    .then((arr) => ctx.decodeAudioData(arr))
-    .catch(() => null);
+    .catch(() => {
+      rawBufferCache.delete(src);
+      return null;
+    });
+  rawBufferCache.set(src, promise);
+  return promise;
+}
+
+function getDecodedBuffer(ctx: BaseAudioContext, src: string): AudioBuffer | null {
+  return decodedBufferCache.get(ctx)?.get(src) ?? null;
+}
+
+function loadBuffer(ctx: BaseAudioContext, src: string): Promise<AudioBuffer | null> {
+  const cached = getDecodedBuffer(ctx, src);
+  if (cached) return Promise.resolve(cached);
+
+  let map = decodingCache.get(ctx);
+  if (!map) {
+    map = new Map();
+    decodingCache.set(ctx, map);
+  }
+  const existing = map.get(src);
+  if (existing) return existing;
+
+  const promise = fetchRawAudio(src)
+    .then((arr) => {
+      if (!arr) return null;
+      // slice(0) 防止 decodeAudioData detach 共享的原始 ArrayBuffer
+      return ctx.decodeAudioData(arr.slice(0));
+    })
+    .then((buffer) => {
+      if (!buffer) return null;
+      let readyMap = decodedBufferCache.get(ctx);
+      if (!readyMap) {
+        readyMap = new Map();
+        decodedBufferCache.set(ctx, readyMap);
+      }
+      readyMap.set(src, buffer);
+      return buffer;
+    })
+    .catch(() => {
+      map?.delete(src);
+      return null;
+    });
+
   map.set(src, promise);
   return promise;
 }
 
-/** 轻量静态采样播放器：首次交互按需加载 MP3 并在内存中缓存解码后的 AudioBuffer */
+function playDecoded(
+  ctx: AudioContext,
+  buffer: AudioBuffer,
+  gainLevel: number,
+  playbackRateJitter: number
+) {
+  const source = ctx.createBufferSource();
+  source.buffer = buffer;
+  if (playbackRateJitter > 0) {
+    source.playbackRate.value = 1 + (Math.random() * 2 - 1) * playbackRateJitter;
+  }
+  const gain = ctx.createGain();
+  gain.gain.value = gainLevel;
+  source.connect(gain).connect(ctx.destination);
+  source.start(0);
+}
+
+function playHtmlAudioFallback(src: string, gainLevel: number) {
+  if (typeof Audio === "undefined") return;
+  try {
+    const audio = new Audio(src);
+    audio.volume = Math.max(0, Math.min(1, gainLevel));
+    void audio.play().catch(() => undefined);
+  } catch {
+    // 忽略兜底播放失败
+  }
+}
+
+/** 轻量静态采样播放器：提前拉取并预解码 MP3，点击时优先 0ms 同步播放以兼容 iOS Safari */
 export function useSound(
   src: string,
   { enabled = true, volume = 1, playbackRateJitter = 0.03 }: UseSoundOptions = {}
@@ -41,36 +113,51 @@ export function useSound(
 
   useEffect(() => {
     if (!enabled || volume <= 0) return;
-    return retainAudioContext();
-  }, [enabled, volume]);
+    const release = retainAudioContext();
+    void fetchRawAudio(src);
+    const offUnlock = onAudioContextUnlocked((ctx) => {
+      void loadBuffer(ctx, src);
+    });
+    return () => {
+      offUnlock();
+      release();
+    };
+  }, [src, enabled, volume]);
 
   return useCallback((overrideVolume?: number) => {
     const cur = latestRef.current;
     const gainLevel = (overrideVolume ?? cur.volume) * MASTER_GAIN;
     if (!cur.enabled || gainLevel <= 0) return;
 
-    const ctx = getAudioContext();
-    if (!ctx) return;
+    const ctx = unlockAudioContext();
+    if (!ctx) {
+      playHtmlAudioFallback(cur.src, gainLevel);
+      return;
+    }
+
+    // 快路径：已解锁且已解码时同步触发，彻底避开移动端异步用户手势过期
+    const readyBuffer = getDecodedBuffer(ctx, cur.src);
+    if (readyBuffer && ctx.state === "running") {
+      playDecoded(ctx, readyBuffer, gainLevel, cur.playbackRateJitter);
+      return;
+    }
 
     const startPlay = async () => {
       const t0 = performance.now();
       if (ctx.state !== "running") {
         await ctx.resume().catch(() => undefined);
       }
-      if (ctx.state !== "running" || performance.now() - t0 > 350) return;
+      if (performance.now() - t0 > 1500) return;
 
       const buffer = await loadBuffer(ctx, cur.src);
-      if (!buffer || ctx.state !== "running") return;
+      if (performance.now() - t0 > 1500) return;
 
-      const source = ctx.createBufferSource();
-      source.buffer = buffer;
-      if (cur.playbackRateJitter > 0) {
-        source.playbackRate.value = 1 + (Math.random() * 2 - 1) * cur.playbackRateJitter;
+      if (buffer && ctx.state === "running") {
+        playDecoded(ctx, buffer, gainLevel, cur.playbackRateJitter);
+        return;
       }
-      const gain = ctx.createGain();
-      gain.gain.value = gainLevel;
-      source.connect(gain).connect(ctx.destination);
-      source.start();
+
+      playHtmlAudioFallback(cur.src, gainLevel);
     };
 
     void startPlay();

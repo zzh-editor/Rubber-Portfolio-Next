@@ -2,7 +2,12 @@
 
 import * as React from "react";
 import { flushSync } from "react-dom";
-import { getDeviceTimeTheme, type ThemeMode } from "@/lib/theme";
+import {
+  getDeviceTimeTheme,
+  syncDocumentThemeColor,
+  THEME_COLORS,
+  type ThemeMode,
+} from "@/lib/theme";
 
 interface ThemeContextValue {
   theme: ThemeMode;
@@ -29,9 +34,15 @@ function withoutTransitions(fn: () => void) {
 
 function applyThemeToDom(mode: ThemeMode) {
   const root = document.documentElement;
+  const bg = THEME_COLORS[mode];
   root.classList.remove("light", "dark");
   root.classList.add(mode);
   root.style.colorScheme = mode;
+  root.style.backgroundColor = bg;
+  if (document.body) {
+    document.body.style.backgroundColor = bg;
+  }
+  syncDocumentThemeColor(mode);
 }
 
 function getInitialTheme(): ThemeMode {
@@ -58,6 +69,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   React.useEffect(() => {
+    applyThemeToDom(getInitialTheme());
     lastAutoThemeRef.current = getDeviceTimeTheme();
 
     const syncAtScheduleBoundary = () => {

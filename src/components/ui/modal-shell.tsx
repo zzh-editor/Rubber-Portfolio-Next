@@ -4,6 +4,32 @@ import React, { useEffect, useLayoutEffect, useRef } from "react";
 import { cn } from "@/lib/utils";
 
 let activeMediaPauseCount = 0;
+let lastInputModality: "keyboard" | "pointer" = "pointer";
+let modalityTrackingAttached = false;
+
+function ensureInputModalityTracking() {
+  if (modalityTrackingAttached || typeof window === "undefined") return;
+  modalityTrackingAttached = true;
+
+  const onKeyDown = (e: KeyboardEvent) => {
+    if (
+      e.key === "Tab" ||
+      e.key === "Enter" ||
+      e.key === " " ||
+      e.key === "Escape" ||
+      e.key.startsWith("Arrow")
+    ) {
+      lastInputModality = "keyboard";
+    }
+  };
+  const onPointer = () => {
+    lastInputModality = "pointer";
+  };
+
+  window.addEventListener("keydown", onKeyDown, { capture: true, passive: true });
+  window.addEventListener("pointerdown", onPointer, { capture: true, passive: true });
+  window.addEventListener("touchstart", onPointer, { capture: true, passive: true });
+}
 
 function syncBackgroundMediaPause(delta: 1 | -1) {
   if (typeof window === "undefined") return;
@@ -72,10 +98,15 @@ export function ModalShell({
   const internalRef = useRef<HTMLDialogElement>(null);
   const resolvedRef = externalRef ?? internalRef;
   const returnFocusRef = useRef<HTMLElement | null>(null);
+  const pointerInvokerRef = useRef<HTMLElement | null>(null);
   const pressedOutsideRef = useRef(false);
   const supportsClosedBy =
     typeof HTMLDialogElement !== "undefined" && "closedBy" in HTMLDialogElement.prototype;
   const useJsBackdropDismiss = dismissOnBackdrop && (Boolean(onRequestClose) || !supportsClosedBy);
+
+  useEffect(() => {
+    ensureInputModalityTracking();
+  }, []);
 
   useLayoutEffect(() => {
     const dialog = resolvedRef.current;
@@ -83,9 +114,14 @@ export function ModalShell({
 
     if (open) {
       if (!dialog.open) {
-        if (document.activeElement instanceof HTMLElement) {
-          returnFocusRef.current = document.activeElement;
-        }
+        const active = document.activeElement;
+        const openedViaKeyboard =
+          lastInputModality === "keyboard" ||
+          (active instanceof HTMLElement && active.matches(":focus-visible"));
+        returnFocusRef.current =
+          openedViaKeyboard && active instanceof HTMLElement ? active : null;
+        pointerInvokerRef.current =
+          !openedViaKeyboard && active instanceof HTMLElement ? active : null;
         dialog.showModal();
         const focusTarget = initialFocusRef?.current ?? dialog;
         focusTarget.focus({ preventScroll: true });
@@ -105,8 +141,23 @@ export function ModalShell({
 
   const restoreFocus = () => {
     const target = returnFocusRef.current;
+    const pointerInvoker = pointerInvokerRef.current;
     returnFocusRef.current = null;
-    if (!target) return;
+    pointerInvokerRef.current = null;
+    if (!target) {
+      // 原生 dialog.close() 会自动将焦点还给触发按钮，在 iOS/桌面 Safari 上触发残留 :focus-visible 蓝框
+      if (pointerInvoker && lastInputModality === "pointer") {
+        requestAnimationFrame(() => {
+          if (
+            document.activeElement === pointerInvoker &&
+            lastInputModality === "pointer"
+          ) {
+            pointerInvoker.blur();
+          }
+        });
+      }
+      return;
+    }
     requestAnimationFrame(() => {
       if (
         target.isConnected &&

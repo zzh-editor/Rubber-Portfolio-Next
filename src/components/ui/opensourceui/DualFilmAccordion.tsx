@@ -10,7 +10,7 @@ import React, {
   useId,
 } from "react";
 import Image from "next/image";
-import { motion, useReducedMotion, AnimatePresence, type Transition } from "motion/react";
+import { motion, useReducedMotion, type Transition } from "motion/react";
 import { Play, X, ExternalLink } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Marquee } from "@/components/ui/beui/marquee";
@@ -106,7 +106,6 @@ export function DualFilmAccordion({ videoItems, className }: DualFilmAccordionPr
   const [mainCategory, setMainCategory] = useState<"all" | "tws" | "personal">("all");
   const [twsSubCategory, setTwsSubCategory] = useState<string>("all");
   const [renderLimit, setRenderLimit] = useState(BATCH_SIZE);
-  const [showReturnHint, setShowReturnHint] = useState(false);
   const [pendingScrollPhotoId, setPendingScrollPhotoId] = useState<string | null>(null);
 
   const galleryScrollContainerRef = useRef<HTMLDivElement>(null);
@@ -123,25 +122,12 @@ export function DualFilmAccordion({ videoItems, className }: DualFilmAccordionPr
     selectPhoto,
   } = usePhotoLightbox();
 
-  const handleUserActivity = useCallback(() => {
-    setShowReturnHint(false);
-  }, []);
-
-  // 仅移动端处于相册网格态且无大图打开时，停留 5 秒提示返回按钮
-  useEffect(() => {
-    if (!isGalleryOpen || activePhotoId !== null) return;
-    if (window.matchMedia("(min-width: 640px)").matches) return;
-    const timer = setTimeout(() => setShowReturnHint(true), 5000);
-    return () => clearTimeout(timer);
-  }, [isGalleryOpen, activePhotoId]);
-
   const handleSelectMainCategory = useCallback(
     (catId: "all" | "tws" | "personal") => {
       setMainCategory(catId);
       setTwsSubCategory("all");
       setRenderLimit(BATCH_SIZE);
       galleryScrollContainerRef.current?.scrollTo({ top: 0, behavior: "instant" });
-      setShowReturnHint(false);
       selectPhoto(null);
     },
     [selectPhoto]
@@ -152,7 +138,6 @@ export function DualFilmAccordion({ videoItems, className }: DualFilmAccordionPr
       setTwsSubCategory(subId);
       setRenderLimit(BATCH_SIZE);
       galleryScrollContainerRef.current?.scrollTo({ top: 0, behavior: "instant" });
-      setShowReturnHint(false);
       selectPhoto(null);
     },
     [selectPhoto]
@@ -231,7 +216,6 @@ export function DualFilmAccordion({ videoItems, className }: DualFilmAccordionPr
 
   const handleGalleryScroll = useCallback(
     (e: React.UIEvent<HTMLDivElement>) => {
-      handleUserActivity();
       const target = e.currentTarget;
       if (target.scrollHeight - target.scrollTop - target.clientHeight < 600) {
         setRenderLimit((prev) =>
@@ -239,7 +223,7 @@ export function DualFilmAccordion({ videoItems, className }: DualFilmAccordionPr
         );
       }
     },
-    [viewerImages.length, handleUserActivity]
+    [viewerImages.length]
   );
 
   const handleOpenGeneralGallery = useCallback(
@@ -247,7 +231,6 @@ export function DualFilmAccordion({ videoItems, className }: DualFilmAccordionPr
       setIsGalleryOpen(true);
       setMainCategory("all");
       setTwsSubCategory("all");
-      setShowReturnHint(false);
       selectPhoto(null);
 
       let nextLimit = BATCH_SIZE;
@@ -286,7 +269,6 @@ export function DualFilmAccordion({ videoItems, className }: DualFilmAccordionPr
 
   const handleSelectPhotoInLightbox = useCallback(
     (nextId: string) => {
-      handleUserActivity();
       selectPhoto(nextId);
       const nextIdx = viewerImages.findIndex((item) => item.id === nextId);
       if (nextIdx >= 0 && nextIdx >= renderLimit - 4) {
@@ -301,7 +283,7 @@ export function DualFilmAccordion({ videoItems, className }: DualFilmAccordionPr
         cardEl?.scrollIntoView({ block: "nearest", behavior: "instant" });
       });
     },
-    [viewerImages, renderLimit, handleUserActivity, selectPhoto]
+    [viewerImages, renderLimit, selectPhoto]
   );
 
   // 视频弹窗底部横向列表左右渐隐降级监听
@@ -612,18 +594,17 @@ export function DualFilmAccordion({ videoItems, className }: DualFilmAccordionPr
         onOpenChange={(open) => {
           if (!open) {
             resetPhoto();
-            setShowReturnHint(false);
             setIsGalleryOpen(false);
           }
         }}
         ariaLabelledBy={galleryTitleId}
         pauseBackgroundMedia
-        className="fixed inset-0 m-0 h-dvh w-screen max-h-none max-w-none border-0 bg-neutral-50/[0.98] dark:bg-[#0c0c0c]/[0.98] p-0 text-neutral-900 dark:text-neutral-100 open:flex flex-col select-none overflow-hidden transition-colors backdrop:bg-neutral-50/[0.98] dark:backdrop:bg-[#0c0c0c]/[0.98]"
+        className="fixed inset-0 m-0 h-full w-full max-h-none max-w-none border-0 bg-neutral-50 dark:bg-[#0c0c0c] p-0 text-neutral-900 dark:text-neutral-100 open:flex flex-col select-none overflow-hidden transition-colors backdrop:bg-neutral-50 dark:backdrop:bg-[#0c0c0c]"
       >
         {isGalleryOpen && (
           <div
             onClick={() => setIsGalleryOpen(false)}
-            className="flex-1 w-full min-h-0 flex flex-col items-center justify-between pt-5 px-5 pb-5 sm:pt-8 sm:px-8 sm:pb-8 overflow-hidden"
+            className="flex-1 w-full min-h-0 flex flex-col items-center justify-between pt-[max(1.25rem,env(safe-area-inset-top))] pb-[max(1.25rem,env(safe-area-inset-bottom))] px-5 sm:pt-8 sm:px-8 sm:pb-8 overflow-hidden"
           >
             {/* 顶部工具栏 */}
             <div
@@ -780,10 +761,7 @@ export function DualFilmAccordion({ videoItems, className }: DualFilmAccordionPr
                         aria-label={`查看 ${img.alt}`}
                         aria-haspopup="dialog"
                         aria-expanded={activePhotoId === img.id}
-                        onClick={() => {
-                          handleUserActivity();
-                          openPhoto(img.id);
-                        }}
+                        onClick={() => openPhoto(img.id)}
                         className="relative aspect-[4/3] overflow-hidden rounded-lg bg-neutral-100 dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 group transition-transform duration-300 hover:scale-[1.01] hover:border-neutral-400 active:scale-[0.98] cursor-pointer text-left shadow-2xs focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 dark:focus-visible:outline-blue-400"
                       >
                         {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -821,56 +799,9 @@ export function DualFilmAccordion({ videoItems, className }: DualFilmAccordionPr
                 onClick={(e) => e.stopPropagation()}
                 className="fixed bottom-[max(1.5rem,env(safe-area-inset-bottom))] right-[max(1.25rem,env(safe-area-inset-right))] sm:bottom-8 sm:right-8 sm:hidden z-20 flex flex-col items-end pointer-events-auto"
               >
-                <AnimatePresence>
-                  {showReturnHint && (
-                    <motion.div
-                      initial={{ opacity: 0, scale: 0.85, y: 6 }}
-                      animate={{ opacity: 1, scale: 1, y: 0 }}
-                      exit={{ opacity: 0, scale: 0.85, y: 6 }}
-                      transition={{ duration: 0.25 }}
-                      aria-hidden="true"
-                      className="relative mb-2 mr-1 flex flex-col items-center select-none pointer-events-none"
-                    >
-                      <span className="text-xs font-sans font-semibold text-blue-600 dark:text-[#3b82f6] tracking-wide whitespace-nowrap drop-shadow-xs">
-                        点击返回
-                      </span>
-                      <svg
-                        width="36"
-                        height="36"
-                        viewBox="0 0 36 36"
-                        fill="none"
-                        aria-hidden="true"
-                        className="text-blue-600 dark:text-[#3b82f6] mt-0.5 ml-3 select-none"
-                      >
-                        <path
-                          d="M6 6 C 16 6, 28 14, 30 31"
-                          stroke="currentColor"
-                          strokeWidth="2.2"
-                          strokeLinecap="round"
-                        />
-                        <path
-                          d="M23 26 C 27 29, 29 30, 30 31"
-                          stroke="currentColor"
-                          strokeWidth="2.2"
-                          strokeLinecap="round"
-                        />
-                        <path
-                          d="M32 23 C 32 26, 31 29, 30 31"
-                          stroke="currentColor"
-                          strokeWidth="2.2"
-                          strokeLinecap="round"
-                        />
-                      </svg>
-                    </motion.div>
-                  )}
-                </AnimatePresence>
-
                 <button
                   type="button"
-                  onClick={() => {
-                    setShowReturnHint(false);
-                    setIsGalleryOpen(false);
-                  }}
+                  onClick={() => setIsGalleryOpen(false)}
                   className={cn(
                     "relative flex items-center justify-center size-9 sm:size-10 rounded-full",
                     "after:content-[''] after:absolute after:-inset-1.5",
