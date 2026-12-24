@@ -24,8 +24,8 @@ export interface FilmPhotoCard {
 }
 
 export const PHOTO_COUNTS = {
-  all: 210,
-  tws: 192,
+  all: 209,
+  tws: 191,
   personal: 18,
 } as const;
 
@@ -828,13 +828,6 @@ export const photoProjects: PhotoProject[] = [
       },
       {
         "id": "tws-handbook-7",
-        "thumbSrc": "/media/thumbs/photography/tws-handbook/4c90626f0b14.webp",
-        "fullSrc": "/media/full/photography/tws-handbook/4c90626f0b14.webp",
-        "width": 1551,
-        "height": 1551
-      },
-      {
-        "id": "tws-handbook-8",
         "thumbSrc": "/media/thumbs/photography/tws-handbook/60d5f16d8c49.webp",
         "fullSrc": "/media/full/photography/tws-handbook/60d5f16d8c49.webp",
         "width": 1534,
