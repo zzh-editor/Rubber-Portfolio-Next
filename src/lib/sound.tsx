@@ -1,165 +1,107 @@
 "use client";
 
 import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
-import {
-  onAudioContextUnlocked,
-  retainAudioContext,
-  unlockAudioContext,
-} from "@/lib/audio-context";
+import { play, setTheme, setVolume, unlock, type BuiltinCue } from "@anaarsonist/ruido";
+import { useBind } from "@anaarsonist/ruido/react";
+import { paper } from "@/lib/paper";
+import { SOUND_CUES, type CustomSoundCueName } from "@/lib/ruido-cues";
+
+export type AppSoundCue = BuiltinCue | CustomSoundCueName;
 
 export interface UseSoundOptions {
   enabled?: boolean;
   volume?: number;
-  playbackRateJitter?: number;
 }
+
+type NavigatorWithAudioSession = Navigator & {
+  audioSession?: { type: string };
+};
 
 const MASTER_GAIN = 0.85;
-const rawBufferCache = new Map<string, Promise<ArrayBuffer | null>>();
-const decodingCache = new WeakMap<BaseAudioContext, Map<string, Promise<AudioBuffer | null>>>();
-const decodedBufferCache = new WeakMap<BaseAudioContext, Map<string, AudioBuffer>>();
+let globalUnlockAttached = false;
+let themeInitialized = false;
 
-function fetchRawAudio(src: string): Promise<ArrayBuffer | null> {
-  const existing = rawBufferCache.get(src);
-  if (existing) return existing;
-
-  const promise = fetch(src)
-    .then((res) => (res.ok ? res.arrayBuffer() : Promise.reject(new Error(`HTTP ${res.status}`))))
-    .catch(() => {
-      rawBufferCache.delete(src);
-      return null;
-    });
-  rawBufferCache.set(src, promise);
-  return promise;
-}
-
-function getDecodedBuffer(ctx: BaseAudioContext, src: string): AudioBuffer | null {
-  return decodedBufferCache.get(ctx)?.get(src) ?? null;
-}
-
-function loadBuffer(ctx: BaseAudioContext, src: string): Promise<AudioBuffer | null> {
-  const cached = getDecodedBuffer(ctx, src);
-  if (cached) return Promise.resolve(cached);
-
-  let map = decodingCache.get(ctx);
-  if (!map) {
-    map = new Map();
-    decodingCache.set(ctx, map);
-  }
-  const existing = map.get(src);
-  if (existing) return existing;
-
-  const promise = fetchRawAudio(src)
-    .then((arr) => {
-      if (!arr) return null;
-      // slice(0) 防止 decodeAudioData detach 共享的原始 ArrayBuffer
-      return ctx.decodeAudioData(arr.slice(0));
-    })
-    .then((buffer) => {
-      if (!buffer) return null;
-      let readyMap = decodedBufferCache.get(ctx);
-      if (!readyMap) {
-        readyMap = new Map();
-        decodedBufferCache.set(ctx, readyMap);
-      }
-      readyMap.set(src, buffer);
-      return buffer;
-    })
-    .catch(() => {
-      map?.delete(src);
-      return null;
-    });
-
-  map.set(src, promise);
-  return promise;
-}
-
-function playDecoded(
-  ctx: AudioContext,
-  buffer: AudioBuffer,
-  gainLevel: number,
-  playbackRateJitter: number
-) {
-  const source = ctx.createBufferSource();
-  source.buffer = buffer;
-  if (playbackRateJitter > 0) {
-    source.playbackRate.value = 1 + (Math.random() * 2 - 1) * playbackRateJitter;
-  }
-  const gain = ctx.createGain();
-  gain.gain.value = gainLevel;
-  source.connect(gain).connect(ctx.destination);
-  source.start(0);
-}
-
-function playHtmlAudioFallback(src: string, gainLevel: number) {
-  if (typeof Audio === "undefined") return;
+function ensureAudioSessionPlayback() {
+  if (typeof navigator === "undefined") return;
   try {
-    const audio = new Audio(src);
-    audio.volume = Math.max(0, Math.min(1, gainLevel));
-    void audio.play().catch(() => undefined);
+    const nav = navigator as NavigatorWithAudioSession;
+    if (nav.audioSession && nav.audioSession.type !== "playback") {
+      nav.audioSession.type = "playback";
+    }
   } catch {
-    // 忽略兜底播放失败
+    // 部分浏览器不支持 audioSession
   }
 }
 
-/** 轻量静态采样播放器：提前拉取并预解码 MP3，点击时优先 0ms 同步播放以兼容 iOS Safari */
-export function useSound(
-  src: string,
-  { enabled = true, volume = 1, playbackRateJitter = 0.03 }: UseSoundOptions = {}
+export function initPaperTheme() {
+  if (themeInitialized) return;
+  themeInitialized = true;
+  setTheme(paper);
+  setVolume(MASTER_GAIN);
+}
+
+export function unlockRuidoAudio() {
+  if (typeof window === "undefined") return;
+  initPaperTheme();
+  ensureAudioSessionPlayback();
+  void unlock().catch(() => undefined);
+}
+
+function attachGlobalUnlockListeners() {
+  if (globalUnlockAttached || typeof window === "undefined") return;
+  globalUnlockAttached = true;
+
+  const onGesture = () => {
+    unlockRuidoAudio();
+  };
+
+  window.addEventListener("touchend", onGesture, { capture: true, passive: true });
+  window.addEventListener("click", onGesture, { capture: true, passive: true });
+  window.addEventListener("pointerdown", onGesture, { capture: true, passive: true });
+  window.addEventListener("keydown", onGesture, { capture: true, passive: true });
+}
+
+/** 根级初始化：在应用启动时设置 paper 主题并调用一次 useBind() 接管 [data-ruido] 控件 */
+export function RuidoProvider() {
+  initPaperTheme();
+  useBind();
+
+  useEffect(() => {
+    attachGlobalUnlockListeners();
+  }, []);
+
+  return null;
+}
+
+function isCustomCue(name: AppSoundCue): name is CustomSoundCueName {
+  return Object.prototype.hasOwnProperty.call(SOUND_CUES, name);
+}
+
+/** 基于 @anaarsonist/ruido 的音效触发 Hook（支持 paper 主题内置 cue 与自定义日夜 cue） */
+export function useRuidoSound(
+  cueName: AppSoundCue,
+  { enabled = true, volume = 1 }: UseSoundOptions = {}
 ) {
-  const latestRef = useRef({ src, enabled, volume, playbackRateJitter });
+  const latestRef = useRef({ cueName, enabled, volume });
   useLayoutEffect(() => {
-    latestRef.current = { src, enabled, volume, playbackRateJitter };
+    latestRef.current = { cueName, enabled, volume };
   });
 
   useEffect(() => {
     if (!enabled || volume <= 0) return;
-    const release = retainAudioContext();
-    void fetchRawAudio(src);
-    const offUnlock = onAudioContextUnlocked((ctx) => {
-      void loadBuffer(ctx, src);
-    });
-    return () => {
-      offUnlock();
-      release();
-    };
-  }, [src, enabled, volume]);
+    attachGlobalUnlockListeners();
+  }, [enabled, volume]);
 
   return useCallback((overrideVolume?: number) => {
     const cur = latestRef.current;
-    const gainLevel = (overrideVolume ?? cur.volume) * MASTER_GAIN;
-    if (!cur.enabled || gainLevel <= 0) return;
+    const finalVolume = Math.max(0, Math.min(1, overrideVolume ?? cur.volume));
+    if (!cur.enabled || finalVolume <= 0) return;
 
-    const ctx = unlockAudioContext();
-    if (!ctx) {
-      playHtmlAudioFallback(cur.src, gainLevel);
-      return;
+    unlockRuidoAudio();
+    if (isCustomCue(cur.cueName)) {
+      play(SOUND_CUES[cur.cueName], { volume: finalVolume });
+    } else {
+      play(cur.cueName, { volume: finalVolume });
     }
-
-    // 快路径：已解锁且已解码时同步触发，彻底避开移动端异步用户手势过期
-    const readyBuffer = getDecodedBuffer(ctx, cur.src);
-    if (readyBuffer && ctx.state === "running") {
-      playDecoded(ctx, readyBuffer, gainLevel, cur.playbackRateJitter);
-      return;
-    }
-
-    const startPlay = async () => {
-      const t0 = performance.now();
-      if (ctx.state !== "running") {
-        await ctx.resume().catch(() => undefined);
-      }
-      if (performance.now() - t0 > 1500) return;
-
-      const buffer = await loadBuffer(ctx, cur.src);
-      if (performance.now() - t0 > 1500) return;
-
-      if (buffer && ctx.state === "running") {
-        playDecoded(ctx, buffer, gainLevel, cur.playbackRateJitter);
-        return;
-      }
-
-      playHtmlAudioFallback(cur.src, gainLevel);
-    };
-
-    void startPlay();
   }, []);
 }

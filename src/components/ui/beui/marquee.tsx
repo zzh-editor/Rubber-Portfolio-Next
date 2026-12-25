@@ -60,7 +60,8 @@ export function Marquee({
           className={cn(
             "flex shrink-0 items-center",
             vertical ? "flex-col animate-marquee-vertical" : "flex-row animate-marquee",
-            pauseOnHover && "group-hover/marquee:[animation-play-state:paused]",
+            pauseOnHover &&
+              "group-hover/marquee:[animation-play-state:paused] group-focus-within/marquee:[animation-play-state:paused]",
             paused && "[animation-play-state:paused]"
           )}
         >

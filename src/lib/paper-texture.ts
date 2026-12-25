@@ -1,6 +1,7 @@
-export const PAPER_TEX_W = 1000;
-export const PAPER_TEX_H = 914;
+export const PAPER_TEX_W = 520;
+export const PAPER_TEX_H = 475;
 const SHEET_ASPECT = 348 / 318;
+const DEFAULT_SEED = 1013 + 2 * 7919;
 
 export interface CrumpleFold {
   nx: number;
@@ -19,11 +20,14 @@ export interface CrumpleRidge {
   amp: number;
 }
 
-export interface SharedPaperTextures {
-  lightUrl: string;
-  darkUrl: string;
+export interface PaperBaseCanvases {
   lightCanvas: HTMLCanvasElement;
   darkCanvas: HTMLCanvasElement;
+}
+
+export interface SharedPaperTextures extends PaperBaseCanvases {
+  lightUrl: string;
+  darkUrl: string;
 }
 
 function mulberry(seed: number) {
@@ -38,7 +42,7 @@ function mulberry(seed: number) {
 }
 
 /**
- * 与 3D 纸张网格共享同源皱褶高度场参数（保证 3D 展平终点与展开 CSS 卡片褶皱走势分毫不差）。
+ * 与 3D 纸张网格共享同源皱褶高度场参数（保证 3D 展平终点与展开 CSS 卡片褶皱走势一致）。
  */
 export function createCrumpleFieldParams(seed: number, aspect = SHEET_ASPECT): {
   folds: CrumpleFold[];
@@ -72,7 +76,7 @@ export function createCrumpleFieldParams(seed: number, aspect = SHEET_ASPECT): {
 
 let directionalGrainTile: HTMLCanvasElement | null = null;
 /**
- * 256×256 无缝周期微浮雕方向颗粒图（左上受光、右下背光的真实立体砂砾颗粒感，无线条）。
+ * 256×256 无缝周期微浮雕方向颗粒图（左上受光、右下背光的立体砂砾颗粒感，无线条）。
  */
 function getDirectionalGrainTile(): HTMLCanvasElement {
   if (directionalGrainTile) return directionalGrainTile;
@@ -83,7 +87,6 @@ function getDirectionalGrainTile(): HTMLCanvasElement {
     raw[i] = r();
   }
 
-  // 双频高度场：65% 单像素细砂粒 + 35% 3×3 邻域平滑微纸团粒
   const height = new Float32Array(size * size);
   for (let y = 0; y < size; y++) {
     const ym = (y - 1) & 255;
@@ -178,9 +181,9 @@ function paintGrainLayers(
   ctx.save();
   ctx.globalAlpha = coarseAlpha;
   ctx.globalCompositeOperation = "soft-light";
-  ctx.scale(1.7, 1.7);
+  ctx.scale(1.3, 1.3);
   ctx.fillStyle = pattern;
-  ctx.fillRect(0, 0, PAPER_TEX_W / 1.7, PAPER_TEX_H / 1.7);
+  ctx.fillRect(0, 0, PAPER_TEX_W / 1.3, PAPER_TEX_H / 1.3);
   ctx.restore();
 }
 
@@ -212,7 +215,7 @@ function paintEdgeVignette(
   edge(0, PAPER_TEX_H, 0, PAPER_TEX_H - size, 0, PAPER_TEX_H - size, PAPER_TEX_W, size);
 }
 
-/** 绘制亮色手工棉纸纯颗粒底纹（供 3D 纸团采样，展开卡片另叠加三维皱褶法线光影） */
+/** 绘制亮色手工棉纸纯颗粒底纹（供 3D 纸团采样） */
 function paintStationeryPaper(ctx: CanvasRenderingContext2D, seed: number) {
   const r = mulberry(seed);
   ctx.fillStyle = "#f5f1e6";
@@ -228,10 +231,10 @@ function paintStationeryPaper(ctx: CanvasRenderingContext2D, seed: number) {
   });
 
   paintGrainLayers(ctx, 0.11, 0.07);
-  paintEdgeVignette(ctx, 32, "rgba(105,88,62,0.10)", "rgba(105,88,62,0)");
+  paintEdgeVignette(ctx, 18, "rgba(105,88,62,0.10)", "rgba(105,88,62,0)");
 }
 
-/** 绘制暗色模式天然原浆褐色牛皮纸纯颗粒底纹（暖驼褐基底 + 双尺度砂砾颗粒 + 天然极细微斑，无线条） */
+/** 绘制暗色模式天然原浆褐色牛皮纸纯颗粒底纹 */
 function paintKraftPaper(ctx: CanvasRenderingContext2D, seed: number) {
   const r = mulberry(seed + 41);
   ctx.fillStyle = "#be9b74";
@@ -253,10 +256,10 @@ function paintKraftPaper(ctx: CanvasRenderingContext2D, seed: number) {
   paintGrainLayers(ctx, 0.14, 0.09);
 
   ctx.save();
-  for (let i = 0; i < 260; i++) {
+  for (let i = 0; i < 140; i++) {
     const x = r() * PAPER_TEX_W;
     const y = r() * PAPER_TEX_H;
-    const rad = 0.45 + r() * 0.5;
+    const rad = 0.35 + r() * 0.35;
     ctx.fillStyle = `rgba(76,44,18,${0.1 + r() * 0.08})`;
     ctx.beginPath();
     ctx.arc(x, y, rad, 0, Math.PI * 2);
@@ -264,7 +267,7 @@ function paintKraftPaper(ctx: CanvasRenderingContext2D, seed: number) {
   }
   ctx.restore();
 
-  paintEdgeVignette(ctx, 32, "rgba(68,40,16,0.14)", "rgba(68,40,16,0)");
+  paintEdgeVignette(ctx, 18, "rgba(68,40,16,0.14)", "rgba(68,40,16,0)");
 }
 
 function normField(arr: Float32Array) {
@@ -282,30 +285,27 @@ function smoothstep(edge0: number, edge1: number, x: number): number {
   return t * t * (3 - 2 * t);
 }
 
-/**
- * 基于与 3D 纸团同源的皱褶高度场烘焙法线漫反射斜坡光影图，
- * 使展开后呈现立体的面状起伏皱褶与微颗粒砂感，彻底杜绝二维线条勾画感。
- */
-function bakeCrumpledCardUrl(
-  baseCanvas: HTMLCanvasElement,
-  seed: number,
-  options: { aw: number; warmShade: boolean }
-): string {
-  const { folds, ridges } = createCrumpleFieldParams(seed, SHEET_ASPECT);
-  const COLS = 176;
-  const ROWS = 161;
-  const total = COLS * ROWS;
+const CREASE_COLS = 132;
+const CREASE_ROWS = 121;
+let cachedCreaseSeed: number | null = null;
+let cachedCreaseGrid: Float32Array | null = null;
 
+function getSharedCreaseGrid(seed: number): Float32Array {
+  if (cachedCreaseGrid && cachedCreaseSeed === seed) {
+    return cachedCreaseGrid;
+  }
+
+  const { folds, ridges } = createCrumpleFieldParams(seed, SHEET_ASPECT);
+  const total = CREASE_COLS * CREASE_ROWS;
   const foldGrid = new Float32Array(total);
   const crinkGrid = new Float32Array(total);
   const creaseGrid = new Float32Array(total);
 
-  // 计算 22 个多边形大折面分量
-  for (let row = 0; row < ROWS; row++) {
-    const y = 0.5 - row / (ROWS - 1);
-    const rowOff = row * COLS;
-    for (let col = 0; col < COLS; col++) {
-      const x = (col / (COLS - 1) - 0.5) * SHEET_ASPECT;
+  for (let row = 0; row < CREASE_ROWS; row++) {
+    const y = 0.5 - row / (CREASE_ROWS - 1);
+    const rowOff = row * CREASE_COLS;
+    for (let col = 0; col < CREASE_COLS; col++) {
+      const x = (col / (CREASE_COLS - 1) - 0.5) * SHEET_ASPECT;
       let f = 0;
       for (let k = 0; k < folds.length; k++) {
         const fl = folds[k];
@@ -315,27 +315,26 @@ function bakeCrumpledCardUrl(
     }
   }
 
-  // 按局部包围盒高效计算 170 个局部揉捏脊分量
   for (let k = 0; k < ridges.length; k++) {
     const rd = ridges[k];
     const rBound = rd.w + rd.len;
     const minCol = Math.max(
       0,
-      Math.floor(((rd.px - rBound) / SHEET_ASPECT + 0.5) * (COLS - 1))
+      Math.floor(((rd.px - rBound) / SHEET_ASPECT + 0.5) * (CREASE_COLS - 1))
     );
     const maxCol = Math.min(
-      COLS - 1,
-      Math.ceil(((rd.px + rBound) / SHEET_ASPECT + 0.5) * (COLS - 1))
+      CREASE_COLS - 1,
+      Math.ceil(((rd.px + rBound) / SHEET_ASPECT + 0.5) * (CREASE_COLS - 1))
     );
-    const minRow = Math.max(0, Math.floor((0.5 - (rd.py + rBound)) * (ROWS - 1)));
-    const maxRow = Math.min(ROWS - 1, Math.ceil((0.5 - (rd.py - rBound)) * (ROWS - 1)));
+    const minRow = Math.max(0, Math.floor((0.5 - (rd.py + rBound)) * (CREASE_ROWS - 1)));
+    const maxRow = Math.min(CREASE_ROWS - 1, Math.ceil((0.5 - (rd.py - rBound)) * (CREASE_ROWS - 1)));
 
     for (let row = minRow; row <= maxRow; row++) {
-      const y = 0.5 - row / (ROWS - 1);
+      const y = 0.5 - row / (CREASE_ROWS - 1);
       const dy = y - rd.py;
-      const rowOff = row * COLS;
+      const rowOff = row * CREASE_COLS;
       for (let col = minCol; col <= maxCol; col++) {
-        const x = (col / (COLS - 1) - 0.5) * SHEET_ASPECT;
+        const x = (col / (CREASE_COLS - 1) - 0.5) * SHEET_ASPECT;
         const dx = x - rd.px;
         const d = dx * rd.nx + dy * rd.ny;
         const al = dx * -rd.ny + dy * rd.nx;
@@ -353,39 +352,81 @@ function bakeCrumpledCardUrl(
     creaseGrid[i] = foldGrid[i] * 0.65 + crinkGrid[i] * 0.45;
   }
 
-  // 与 SHEET_FRAG 相同的光线方向 normalize(-0.38, 0.5, 0.78) 计算法线漫反射光影
+  cachedCreaseSeed = seed;
+  cachedCreaseGrid = creaseGrid;
+  return creaseGrid;
+}
+
+const LUT_SIZE = 512;
+const LUT_MIN = 0.4;
+const LUT_MAX = 1.6;
+const LUT_INV_STEP = (LUT_SIZE - 1) / (LUT_MAX - LUT_MIN);
+
+function buildPowLut(exp: number): Float32Array {
+  const lut = new Float32Array(LUT_SIZE);
+  for (let i = 0; i < LUT_SIZE; i++) {
+    const s = LUT_MIN + (i / (LUT_SIZE - 1)) * (LUT_MAX - LUT_MIN);
+    lut[i] = Math.pow(s, exp);
+  }
+  return lut;
+}
+
+const POW_LUTS = {
+  lightR: buildPowLut(0.96),
+  lightB: buildPowLut(1.05),
+  darkR: buildPowLut(0.92),
+  darkG: buildPowLut(1.01),
+  darkB: buildPowLut(1.12),
+};
+
+function sampleLut(lut: Float32Array, s: number): number {
+  const idx = Math.max(0, Math.min(LUT_SIZE - 1, ((s - LUT_MIN) * LUT_INV_STEP) | 0));
+  return lut[idx];
+}
+
+/**
+ * 基于与 3D 纸团同源的皱褶高度场烘焙法线漫反射光影图，
+ * 预计算查找表消除每像素数百万次 Math.pow，计算耗时降至毫秒级。
+ */
+function bakeCrumpledCardUrl(
+  baseCanvas: HTMLCanvasElement,
+  seed: number,
+  options: { aw: number; warmShade: boolean }
+): string {
+  const creaseGrid = getSharedCreaseGrid(seed);
+  const total = CREASE_COLS * CREASE_ROWS;
+
   const lLen = Math.hypot(-0.38, 0.5, 0.78);
   const lx = -0.38 / lLen;
   const ly = 0.5 / lLen;
   const lz = 0.78 / lLen;
 
-  const dxStep = SHEET_ASPECT / (COLS - 1);
-  const dyStep = 1.0 / (ROWS - 1);
+  const dxStep = SHEET_ASPECT / (CREASE_COLS - 1);
+  const dyStep = 1.0 / (CREASE_ROWS - 1);
   const aw = options.aw;
 
   const shadeGrid = new Float32Array(total);
   let shadeSum = 0;
 
-  for (let row = 0; row < ROWS; row++) {
+  for (let row = 0; row < CREASE_ROWS; row++) {
     const rUp = Math.max(0, row - 1);
-    const rDn = Math.min(ROWS - 1, row + 1);
+    const rDn = Math.min(CREASE_ROWS - 1, row + 1);
     const ySpan = (rDn - rUp) * dyStep;
-    const rowOff = row * COLS;
-    for (let col = 0; col < COLS; col++) {
+    const rowOff = row * CREASE_COLS;
+    for (let col = 0; col < CREASE_COLS; col++) {
       const cL = Math.max(0, col - 1);
-      const cR = Math.min(COLS - 1, col + 1);
+      const cR = Math.min(CREASE_COLS - 1, col + 1);
       const xSpan = (cR - cL) * dxStep;
 
       const dcx = (creaseGrid[rowOff + cR] - creaseGrid[rowOff + cL]) / xSpan;
-      const dcy = (creaseGrid[rUp * COLS + col] - creaseGrid[rDn * COLS + col]) / ySpan;
+      const dcy = (creaseGrid[rUp * CREASE_COLS + col] - creaseGrid[rDn * CREASE_COLS + col]) / ySpan;
 
       const nx = -aw * dcx;
       const ny = -aw * dcy;
-      const nz = 1.0;
-      const nInv = 1 / Math.hypot(nx, ny, nz);
+      const nInv = 1 / Math.hypot(nx, ny, 1);
       const nnx = nx * nInv;
       const nny = ny * nInv;
-      const nnz = nz * nInv;
+      const nnz = nInv;
 
       const ndl = nnx * lx + nny * ly + nnz * lz;
       const diff = Math.max(0, Math.min(1, (ndl + 0.18) / 1.18));
@@ -410,21 +451,22 @@ function bakeCrumpledCardUrl(
 
   const img = outCtx.getImageData(0, 0, PAPER_TEX_W, PAPER_TEX_H);
   const px = img.data;
-  const xScale = (COLS - 1) / (PAPER_TEX_W - 1);
-  const yScale = (ROWS - 1) / (PAPER_TEX_H - 1);
+  const xScale = (CREASE_COLS - 1) / (PAPER_TEX_W - 1);
+  const yScale = (CREASE_ROWS - 1) / (PAPER_TEX_H - 1);
+  const warm = options.warmShade;
 
   for (let py = 0; py < PAPER_TEX_H; py++) {
     const gy = py * yScale;
-    const r0 = Math.floor(gy);
-    const r1 = Math.min(ROWS - 1, r0 + 1);
+    const r0 = gy | 0;
+    const r1 = r0 + 1 < CREASE_ROWS ? r0 + 1 : r0;
     const ty = gy - r0;
-    const off0 = r0 * COLS;
-    const off1 = r1 * COLS;
+    const off0 = r0 * CREASE_COLS;
+    const off1 = r1 * CREASE_COLS;
 
     for (let pxIdx = 0; pxIdx < PAPER_TEX_W; pxIdx++) {
       const gx = pxIdx * xScale;
-      const c0 = Math.floor(gx);
-      const c1 = Math.min(COLS - 1, c0 + 1);
+      const c0 = gx | 0;
+      const c1 = c0 + 1 < CREASE_COLS ? c0 + 1 : c0;
       const tx = gx - c0;
 
       const s00 = shadeGrid[off0 + c0];
@@ -434,25 +476,27 @@ function bakeCrumpledCardUrl(
       const s = (s00 * (1 - tx) + s10 * tx) * (1 - ty) + (s01 * (1 - tx) + s11 * tx) * ty;
 
       const idx = (py * PAPER_TEX_W + pxIdx) * 4;
-      const sr = options.warmShade ? Math.pow(s, 0.92) : Math.pow(s, 0.96);
-      const sg = options.warmShade ? Math.pow(s, 1.01) : s;
-      const sb = options.warmShade ? Math.pow(s, 1.12) : Math.pow(s, 1.05);
+      const sr = warm ? sampleLut(POW_LUTS.darkR, s) : sampleLut(POW_LUTS.lightR, s);
+      const sg = warm ? sampleLut(POW_LUTS.darkG, s) : s;
+      const sb = warm ? sampleLut(POW_LUTS.darkB, s) : sampleLut(POW_LUTS.lightB, s);
 
-      px[idx] = Math.max(0, Math.min(255, Math.round(px[idx] * sr)));
-      px[idx + 1] = Math.max(0, Math.min(255, Math.round(px[idx + 1] * sg)));
-      px[idx + 2] = Math.max(0, Math.min(255, Math.round(px[idx + 2] * sb)));
+      px[idx] = Math.min(255, (px[idx] * sr + 0.5) | 0);
+      px[idx + 1] = Math.min(255, (px[idx + 1] * sg + 0.5) | 0);
+      px[idx + 2] = Math.min(255, (px[idx + 2] * sb + 0.5) | 0);
     }
   }
 
   outCtx.putImageData(img, 0, 0);
-  return outCanvas.toDataURL("image/jpeg", 0.93);
+  return outCanvas.toDataURL("image/jpeg", 0.91);
 }
 
-let cachedTextures: SharedPaperTextures | null = null;
+let cachedBaseCanvases: PaperBaseCanvases | null = null;
+let cachedLightUrl: string | null = null;
+let cachedDarkUrl: string | null = null;
 
-/** 模块级单例生成并缓存亮色棉纸与暗色牛皮纸纹理（底纹 Canvas + 同源 3D 皱褶烘焙 DataURL） */
-export function getSharedPaperTextures(seed = 1013 + 2 * 7919): SharedPaperTextures {
-  if (cachedTextures) return cachedTextures;
+/** 单例生成并缓存 3D 纸团所需的亮/暗纸浆颗粒底纹 Canvas */
+export function getPaperBaseCanvases(seed = DEFAULT_SEED): PaperBaseCanvases {
+  if (cachedBaseCanvases) return cachedBaseCanvases;
 
   const lightCanvas = document.createElement("canvas");
   lightCanvas.width = PAPER_TEX_W;
@@ -464,11 +508,34 @@ export function getSharedPaperTextures(seed = 1013 + 2 * 7919): SharedPaperTextu
   darkCanvas.height = PAPER_TEX_H;
   paintKraftPaper(darkCanvas.getContext("2d")!, seed);
 
-  cachedTextures = {
-    lightUrl: bakeCrumpledCardUrl(lightCanvas, seed, { aw: 0.0155, warmShade: false }),
-    darkUrl: bakeCrumpledCardUrl(darkCanvas, seed, { aw: 0.0185, warmShade: true }),
+  cachedBaseCanvases = { lightCanvas, darkCanvas };
+  return cachedBaseCanvases;
+}
+
+/** 按需烘焙当前激活主题的折叠卡片纹理，避免同时烘焙两张大图 */
+export function getBakedCardTextureUrl(
+  mode: "light" | "dark",
+  seed = DEFAULT_SEED
+): string {
+  const { lightCanvas, darkCanvas } = getPaperBaseCanvases(seed);
+  if (mode === "dark") {
+    if (!cachedDarkUrl) {
+      cachedDarkUrl = bakeCrumpledCardUrl(darkCanvas, seed, { aw: 0.0185, warmShade: true });
+    }
+    return cachedDarkUrl;
+  }
+  if (!cachedLightUrl) {
+    cachedLightUrl = bakeCrumpledCardUrl(lightCanvas, seed, { aw: 0.0155, warmShade: false });
+  }
+  return cachedLightUrl;
+}
+
+export function getSharedPaperTextures(seed = DEFAULT_SEED): SharedPaperTextures {
+  const { lightCanvas, darkCanvas } = getPaperBaseCanvases(seed);
+  return {
+    lightUrl: getBakedCardTextureUrl("light", seed),
+    darkUrl: getBakedCardTextureUrl("dark", seed),
     lightCanvas,
     darkCanvas,
   };
-  return cachedTextures;
 }

@@ -9,26 +9,25 @@ import React, {
   useSyncExternalStore,
   useId,
 } from "react";
+import dynamic from "next/dynamic";
 import Image from "next/image";
-import { motion, useReducedMotion, type Transition } from "motion/react";
+import { motion, useReducedMotion } from "motion/react";
 import { Play, X, ExternalLink } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Marquee } from "@/components/ui/beui/marquee";
 import { ModalShell } from "@/components/ui/modal-shell";
-import {
-  PhotoLightbox,
-  usePhotoLightbox,
-  type LightboxImage,
-} from "@/components/ui/photo-lightbox";
 import { type ProjectItem } from "@/data/site-content";
 import {
-  photoProjects,
   getRandomSixPhotos,
   DEFAULT_SIX_PHOTOS,
-  PHOTO_COUNTS,
   type FilmPhotoCard,
-  type PhotoProject,
-} from "@/data/photography.generated";
+} from "@/data/photography-filmstrip.generated";
+import type { GalleryOpenRequest } from "./PhotoGalleryModal";
+
+const LazyPhotoGalleryModal = dynamic(
+  () => import("./PhotoGalleryModal").then((m) => m.PhotoGalleryModal),
+  { ssr: false }
+);
 
 // 客户端安全快照（避免 SSR/水合不一致，同时保证每次进入页面随机 6 张）
 let clientRandomPhotosCache: FilmPhotoCard[] | null = null;
@@ -52,31 +51,6 @@ interface DualFilmAccordionProps {
   className?: string;
 }
 
-const PILL_SPRING: Transition = {
-  type: "spring",
-  duration: 0.58,
-  bounce: 0.32,
-};
-
-const BATCH_SIZE = 36;
-const SPROCKET_INDICES = Array.from({ length: 48 }, (_, i) => i);
-
-const MAIN_CATEGORIES = [
-  { id: "all" as const, label: "全部" },
-  { id: "tws" as const, label: "TodayWellSpent" },
-  { id: "personal" as const, label: "个人摄影" },
-];
-
-const ALL_PHOTO_INDEX_BY_ID = new Map<string, number>();
-(() => {
-  let idx = 0;
-  for (const proj of photoProjects) {
-    for (const p of proj.photos) {
-      ALL_PHOTO_INDEX_BY_ID.set(p.id, idx++);
-    }
-  }
-})();
-
 function getVideoEmbedUrl(item: ProjectItem): string | null {
   if (item.platform === "bilibili") {
     const match = item.videoUrl.match(/BV[a-zA-Z0-9]+/);
@@ -88,202 +62,67 @@ function getVideoEmbedUrl(item: ProjectItem): string | null {
   return `https://player.vimeo.com/video/${match[1]}?autoplay=1&dnt=1&title=0&byline=0&portrait=0`;
 }
 
+function prefetchGalleryChunk() {
+  void import("./PhotoGalleryModal");
+}
+
 export function DualFilmAccordion({ videoItems, className }: DualFilmAccordionProps) {
-  const galleryTitleId = useId();
+  const rootRef = useRef<HTMLDivElement>(null);
   const videoTitleId = useId();
   const videoPlaylistRef = useRef<HTMLDivElement>(null);
   const shouldReduceMotion = useReducedMotion();
-  const mainTabRefs = useRef<Record<"all" | "tws" | "personal", HTMLButtonElement | null>>({
-    all: null,
-    tws: null,
-    personal: null,
-  });
 
   const [activeStrip, setActiveStrip] = useState<"video" | "photo">("video");
+  const [isInView, setIsInView] = useState(true);
   const randomPhotos = useRandomSixPhotos();
   const [activeVideo, setActiveVideo] = useState<ProjectItem | null>(null);
   const [isGalleryOpen, setIsGalleryOpen] = useState(false);
-  const [mainCategory, setMainCategory] = useState<"all" | "tws" | "personal">("all");
-  const [twsSubCategory, setTwsSubCategory] = useState<string>("all");
-  const [renderLimit, setRenderLimit] = useState(BATCH_SIZE);
-  const [pendingScrollPhotoId, setPendingScrollPhotoId] = useState<string | null>(null);
+  const [hasOpenedGallery, setHasOpenedGallery] = useState(false);
+  const [galleryRequest, setGalleryRequest] = useState<GalleryOpenRequest | null>(null);
+  const requestNonceRef = useRef(0);
 
-  const galleryScrollContainerRef = useRef<HTMLDivElement>(null);
-  const sentinelRef = useRef<HTMLDivElement>(null);
+  // 监测胶卷组件是否处于视口内：滚出视口时自动暂停跑马灯合成动画
+  useEffect(() => {
+    const el = rootRef.current;
+    if (!el) return;
+    const observer = new IntersectionObserver(
+      ([entry]) => setIsInView(entry.isIntersecting),
+      { rootMargin: "120px 0px", threshold: 0 }
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
 
-  const {
-    activeId: activePhotoId,
-    closingId: closingPhotoId,
-    hiddenThumbId,
-    openPhoto,
-    closePhoto,
-    finishClose,
-    resetPhoto,
-    selectPhoto,
-  } = usePhotoLightbox();
-
-  const handleSelectMainCategory = useCallback(
-    (catId: "all" | "tws" | "personal") => {
-      setMainCategory(catId);
-      setTwsSubCategory("all");
-      setRenderLimit(BATCH_SIZE);
-      galleryScrollContainerRef.current?.scrollTo({ top: 0, behavior: "instant" });
-      selectPhoto(null);
+  const openGalleryWithRequest = useCallback(
+    (category: "all" | "tws" | "personal", targetPhotoId: string | null) => {
+      requestNonceRef.current += 1;
+      setHasOpenedGallery(true);
+      setIsGalleryOpen(true);
+      setGalleryRequest({
+        nonce: requestNonceRef.current,
+        category,
+        targetPhotoId,
+      });
     },
-    [selectPhoto]
-  );
-
-  const handleSelectTwsSubCategory = useCallback(
-    (subId: string) => {
-      setTwsSubCategory(subId);
-      setRenderLimit(BATCH_SIZE);
-      galleryScrollContainerRef.current?.scrollTo({ top: 0, behavior: "instant" });
-      selectPhoto(null);
-    },
-    [selectPhoto]
+    []
   );
 
   // 监听外部事件（如工作板块 TodayWellSpent「👀 看看照片」）
   useEffect(() => {
     const handleOpenGalleryEvent = (e: Event) => {
       const customEvent = e as CustomEvent<{ category?: "all" | "tws" | "personal" }>;
-      setIsGalleryOpen(true);
-      handleSelectMainCategory(customEvent.detail?.category || "tws");
+      openGalleryWithRequest(customEvent.detail?.category || "tws", null);
     };
     window.addEventListener("open-gallery", handleOpenGalleryEvent);
     return () => window.removeEventListener("open-gallery", handleOpenGalleryEvent);
-  }, [handleSelectMainCategory]);
-
-  const viewerImages = useMemo<LightboxImage[]>(() => {
-    let filteredProjects: PhotoProject[] = [];
-    if (mainCategory === "all") {
-      filteredProjects = photoProjects;
-    } else if (mainCategory === "personal") {
-      filteredProjects = photoProjects.filter((p) => p.group === "personal");
-    } else if (twsSubCategory === "all") {
-      filteredProjects = photoProjects.filter((p) => p.group === "tws");
-    } else {
-      filteredProjects = photoProjects.filter((p) => p.id === twsSubCategory);
-    }
-
-    const list: LightboxImage[] = [];
-    for (const proj of filteredProjects) {
-      proj.photos.forEach((asset, idx) => {
-        list.push({
-          id: asset.id,
-          src: asset.fullSrc,
-          thumbnailSrc: asset.thumbSrc,
-          alt: `${proj.title} #${idx + 1}`,
-          width: asset.width,
-          height: asset.height,
-          caption: proj.title,
-        });
-      });
-    }
-    return list;
-  }, [mainCategory, twsSubCategory]);
-
-  const visibleViewerImages = useMemo(
-    () => viewerImages.slice(0, renderLimit),
-    [viewerImages, renderLimit]
-  );
-
-  const activePhotoIndex = useMemo(() => {
-    if (!activePhotoId) return null;
-    const idx = viewerImages.findIndex((item) => item.id === activePhotoId);
-    return idx >= 0 ? idx : null;
-  }, [activePhotoId, viewerImages]);
-
-  // 哨兵触底流式加载
-  useEffect(() => {
-    if (!isGalleryOpen || activePhotoId !== null) return;
-    const sentinel = sentinelRef.current;
-    if (!sentinel) return;
-
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries[0].isIntersecting) {
-          setRenderLimit((prev) =>
-            prev >= viewerImages.length ? prev : Math.min(prev + BATCH_SIZE, viewerImages.length)
-          );
-        }
-      },
-      { root: galleryScrollContainerRef.current, rootMargin: "300px" }
-    );
-    observer.observe(sentinel);
-    return () => observer.disconnect();
-  }, [isGalleryOpen, activePhotoId, viewerImages.length]);
-
-  const handleGalleryScroll = useCallback(
-    (e: React.UIEvent<HTMLDivElement>) => {
-      const target = e.currentTarget;
-      if (target.scrollHeight - target.scrollTop - target.clientHeight < 600) {
-        setRenderLimit((prev) =>
-          prev >= viewerImages.length ? prev : Math.min(prev + BATCH_SIZE, viewerImages.length)
-        );
-      }
-    },
-    [viewerImages.length]
-  );
+  }, [openGalleryWithRequest]);
 
   const handleOpenGeneralGallery = useCallback(
     (card?: FilmPhotoCard) => {
-      setIsGalleryOpen(true);
-      setMainCategory("all");
-      setTwsSubCategory("all");
-      selectPhoto(null);
-
-      let nextLimit = BATCH_SIZE;
-      let targetId: string | null = null;
-      if (card) {
-        targetId = `${card.projectId}-${card.photoIndex}`;
-        const foundIdx = ALL_PHOTO_INDEX_BY_ID.get(targetId);
-        if (foundIdx !== undefined) {
-          nextLimit = Math.max(BATCH_SIZE, Math.min(PHOTO_COUNTS.all, foundIdx + 16));
-        }
-      }
-      setRenderLimit(nextLimit);
-      setPendingScrollPhotoId(targetId);
+      const targetId = card ? `${card.projectId}-${card.photoIndex}` : null;
+      openGalleryWithRequest("all", targetId);
     },
-    [selectPhoto]
-  );
-
-  useEffect(() => {
-    if (!isGalleryOpen || !pendingScrollPhotoId) return;
-    let cancelled = false;
-    const raf = requestAnimationFrame(() => {
-      if (cancelled) return;
-      const cardEl = galleryScrollContainerRef.current?.querySelector<HTMLElement>(
-        `[data-photo-id="${pendingScrollPhotoId}"]`
-      );
-      if (cardEl) {
-        cardEl.scrollIntoView({ block: "center", behavior: "instant" });
-        setPendingScrollPhotoId(null);
-      }
-    });
-    return () => {
-      cancelled = true;
-      cancelAnimationFrame(raf);
-    };
-  }, [isGalleryOpen, pendingScrollPhotoId, visibleViewerImages]);
-
-  const handleSelectPhotoInLightbox = useCallback(
-    (nextId: string) => {
-      selectPhoto(nextId);
-      const nextIdx = viewerImages.findIndex((item) => item.id === nextId);
-      if (nextIdx >= 0 && nextIdx >= renderLimit - 4) {
-        setRenderLimit((prev) =>
-          Math.max(prev, Math.min(nextIdx + BATCH_SIZE, viewerImages.length))
-        );
-      }
-      requestAnimationFrame(() => {
-        const cardEl = galleryScrollContainerRef.current?.querySelector<HTMLElement>(
-          `[data-photo-id="${nextId}"]`
-        );
-        cardEl?.scrollIntoView({ block: "nearest", behavior: "instant" });
-      });
-    },
-    [viewerImages, renderLimit, selectPhoto]
+    [openGalleryWithRequest]
   );
 
   // 视频弹窗底部横向列表左右渐隐降级监听
@@ -300,47 +139,21 @@ export function DualFilmAccordion({ videoItems, className }: DualFilmAccordionPr
 
     const observer = new IntersectionObserver(
       (entries) => {
-        for (const { target, intersectionRatio } of entries) {
-          if (target === first) scroller.classList.toggle("more-start", intersectionRatio < 1);
-          if (target === last) scroller.classList.toggle("more-end", intersectionRatio < 1);
+        for (const entry of entries) {
+          if (entry.target === first) {
+            scroller.classList.toggle("more-start", !entry.isIntersecting);
+          }
+          if (entry.target === last) {
+            scroller.classList.toggle("more-end", !entry.isIntersecting);
+          }
         }
       },
-      { root: scroller, threshold: 1, rootMargin: "1px" }
+      { root: scroller, threshold: 0.99 }
     );
     observer.observe(first);
     observer.observe(last);
     return () => observer.disconnect();
   }, [activeVideo]);
-
-  // 大图模式下预加载相邻 1920w WebP 原图
-  useEffect(() => {
-    if (!isGalleryOpen || activePhotoIndex === null) return;
-    for (const i of [activePhotoIndex - 1, activePhotoIndex + 1]) {
-      const target = viewerImages[i];
-      if (target) {
-        const img = new window.Image();
-        img.src = target.src;
-      }
-    }
-  }, [isGalleryOpen, activePhotoIndex, viewerImages]);
-
-  const handleMainTabKeyDown = useCallback(
-    (e: React.KeyboardEvent<HTMLButtonElement>, idx: number) => {
-      let nextIndex: number | null = null;
-      if (e.key === "ArrowRight") nextIndex = (idx + 1) % MAIN_CATEGORIES.length;
-      else if (e.key === "ArrowLeft")
-        nextIndex = (idx - 1 + MAIN_CATEGORIES.length) % MAIN_CATEGORIES.length;
-      else if (e.key === "Home") nextIndex = 0;
-      else if (e.key === "End") nextIndex = MAIN_CATEGORIES.length - 1;
-      if (nextIndex !== null) {
-        e.preventDefault();
-        const nextCat = MAIN_CATEGORIES[nextIndex].id;
-        handleSelectMainCategory(nextCat);
-        mainTabRefs.current[nextCat]?.focus();
-      }
-    },
-    [handleSelectMainCategory]
-  );
 
   const activeVideoEmbedUrl = activeVideo ? getVideoEmbedUrl(activeVideo) : null;
   const otherVideos = useMemo(
@@ -353,6 +166,7 @@ export function DualFilmAccordion({ videoItems, className }: DualFilmAccordionPr
   return (
     <>
       <div
+        ref={rootRef}
         className={cn(
           "w-full h-[216px] sm:h-[246px] flex items-stretch gap-2.5 sm:gap-3.5 select-none py-1 px-0.5",
           className
@@ -376,16 +190,8 @@ export function DualFilmAccordion({ videoItems, className }: DualFilmAccordionPr
                 : "opacity-0 pointer-events-none transition-opacity duration-100 delay-0"
             )}
           >
-            <div
-              className="flex items-center px-4 pb-2 overflow-hidden gap-3 border-b border-neutral-800/80 shrink-0"
-              aria-hidden="true"
-            >
-              {SPROCKET_INDICES.map((i) => (
-                <div
-                  key={`video-top-sprocket-${i}`}
-                  className="h-2 w-1.5 shrink-0 rounded-xs bg-neutral-700/80 border border-neutral-600/30"
-                />
-              ))}
+            <div className="px-4 pb-2 border-b border-neutral-800/80 shrink-0" aria-hidden="true">
+              <div className="w-full film-sprocket-rail" />
             </div>
 
             <Marquee
@@ -393,7 +199,7 @@ export function DualFilmAccordion({ videoItems, className }: DualFilmAccordionPr
               gap="0.875rem"
               fade={false}
               pauseOnHover
-              paused={isAnyModalOpen}
+              paused={isAnyModalOpen || !isInView || activeStrip !== "video"}
               className="w-full py-1 my-auto"
             >
               {videoItems.map((item) => (
@@ -427,16 +233,8 @@ export function DualFilmAccordion({ videoItems, className }: DualFilmAccordionPr
               ))}
             </Marquee>
 
-            <div
-              className="flex items-center px-4 pt-2 overflow-hidden gap-3 border-t border-neutral-800/80 shrink-0"
-              aria-hidden="true"
-            >
-              {SPROCKET_INDICES.map((i) => (
-                <div
-                  key={`video-bottom-sprocket-${i}`}
-                  className="h-2 w-1.5 shrink-0 rounded-xs bg-neutral-700/80 border border-neutral-600/30"
-                />
-              ))}
+            <div className="px-4 pt-2 border-t border-neutral-800/80 shrink-0" aria-hidden="true">
+              <div className="w-full film-sprocket-rail" />
             </div>
           </div>
 
@@ -493,16 +291,8 @@ export function DualFilmAccordion({ videoItems, className }: DualFilmAccordionPr
                 : "opacity-0 pointer-events-none transition-opacity duration-100 delay-0"
             )}
           >
-            <div
-              className="flex justify-end items-center px-4 pb-2 overflow-hidden gap-3 border-b border-neutral-800/80 shrink-0"
-              aria-hidden="true"
-            >
-              {SPROCKET_INDICES.map((i) => (
-                <div
-                  key={`photo-top-sprocket-${i}`}
-                  className="h-2 w-1.5 shrink-0 rounded-xs bg-neutral-700/80 border border-neutral-600/30"
-                />
-              ))}
+            <div className="px-4 pb-2 border-b border-neutral-800/80 shrink-0" aria-hidden="true">
+              <div className="w-full film-sprocket-rail" />
             </div>
 
             <Marquee
@@ -511,7 +301,7 @@ export function DualFilmAccordion({ videoItems, className }: DualFilmAccordionPr
               fade={false}
               repeat={3}
               pauseOnHover
-              paused={isAnyModalOpen}
+              paused={isAnyModalOpen || !isInView || activeStrip !== "photo"}
               className="w-full py-1 my-auto"
             >
               {randomPhotos.map((card) => (
@@ -527,6 +317,7 @@ export function DualFilmAccordion({ videoItems, className }: DualFilmAccordionPr
                     alt={card.projectTitle}
                     fill
                     sizes="(max-width: 640px) 152px, 176px"
+                    loading="lazy"
                     className="object-cover transition-transform duration-500 group-hover/frame:scale-105"
                     decoding="async"
                   />
@@ -539,22 +330,19 @@ export function DualFilmAccordion({ videoItems, className }: DualFilmAccordionPr
               ))}
             </Marquee>
 
-            <div
-              className="flex justify-end items-center px-4 pt-2 overflow-hidden gap-3 border-t border-neutral-800/80 shrink-0"
-              aria-hidden="true"
-            >
-              {SPROCKET_INDICES.map((i) => (
-                <div
-                  key={`photo-bottom-sprocket-${i}`}
-                  className="h-2 w-1.5 shrink-0 rounded-xs bg-neutral-700/80 border border-neutral-600/30"
-                />
-              ))}
+            <div className="px-4 pt-2 border-t border-neutral-800/80 shrink-0" aria-hidden="true">
+              <div className="w-full film-sprocket-rail" />
             </div>
           </div>
 
           <button
             type="button"
-            onClick={() => activeStrip !== "photo" && setActiveStrip("photo")}
+            onPointerEnter={prefetchGalleryChunk}
+            onFocus={prefetchGalleryChunk}
+            onClick={() => {
+              prefetchGalleryChunk();
+              if (activeStrip !== "photo") setActiveStrip("photo");
+            }}
             aria-label="展开照片胶卷"
             inert={activeStrip === "photo"}
             tabIndex={activeStrip === "photo" ? -1 : 0}
@@ -588,248 +376,14 @@ export function DualFilmAccordion({ videoItems, className }: DualFilmAccordionPr
         </div>
       </div>
 
-      {/* ==================== 3. 总照片墙画廊 & GPU FLIP 无极缩放灯箱 ==================== */}
-      <ModalShell
-        open={isGalleryOpen}
-        onOpenChange={(open) => {
-          if (!open) {
-            resetPhoto();
-            setIsGalleryOpen(false);
-          }
-        }}
-        ariaLabelledBy={galleryTitleId}
-        pauseBackgroundMedia
-        className="fixed inset-0 m-0 h-full w-full max-h-none max-w-none border-0 bg-neutral-50 dark:bg-[#0c0c0c] p-0 text-neutral-900 dark:text-neutral-100 open:flex flex-col select-none overflow-hidden transition-colors backdrop:bg-neutral-50 dark:backdrop:bg-[#0c0c0c]"
-      >
-        {isGalleryOpen && (
-          <div
-            onClick={() => setIsGalleryOpen(false)}
-            className="flex-1 w-full min-h-0 flex flex-col items-center justify-between pt-[max(1.25rem,env(safe-area-inset-top))] pb-[max(1.25rem,env(safe-area-inset-bottom))] px-5 sm:pt-8 sm:px-8 sm:pb-8 overflow-hidden"
-          >
-            {/* 顶部工具栏 */}
-            <div
-              onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-5xl h-9 sm:h-10 flex items-center justify-between mb-3.5 z-10 shrink-0"
-            >
-              <div className="flex items-center min-w-0">
-                <h1
-                  id={galleryTitleId}
-                  className="text-sm sm:text-base font-sans font-bold tracking-tight text-balance truncate max-w-[72vw] sm:max-w-xl"
-                >
-                  照片
-                </h1>
-              </div>
-
-              <div className="flex items-center gap-3 shrink-0">
-                <span className="hidden sm:inline-block min-w-[10.5ch] text-right text-xs font-mono tabular-nums text-neutral-600 dark:text-neutral-400 select-none">
-                  {viewerImages.length} 张照片
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setIsGalleryOpen(false)}
-                  className="hidden sm:flex items-center justify-center size-10 rounded-full hover:bg-neutral-200 dark:hover:bg-neutral-800 text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-white transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 dark:focus-visible:outline-blue-400"
-                  aria-label="关闭"
-                  title="关闭"
-                >
-                  <X className="size-5" aria-hidden="true" />
-                </button>
-              </div>
-            </div>
-
-            {/* 分类胶囊栏与照片网格 */}
-            <div
-              onClick={(e) => e.stopPropagation()}
-              className="relative w-full max-w-5xl flex-1 min-h-0 flex flex-col overflow-hidden"
-            >
-              <div
-                role="tablist"
-                aria-label="摄影作品分类"
-                className="inline-flex items-center p-0.5 min-[370px]:p-1 rounded-full bg-neutral-100 dark:bg-neutral-800/90 border border-neutral-200/80 dark:border-neutral-700/80 shrink-0 self-start mb-2 overflow-x-auto no-scrollbar max-w-full"
-              >
-                {MAIN_CATEGORIES.map((cat, idx) => {
-                  const isActive = mainCategory === cat.id;
-                  const count =
-                    cat.id === "all"
-                      ? PHOTO_COUNTS.all
-                      : cat.id === "tws"
-                        ? PHOTO_COUNTS.tws
-                        : PHOTO_COUNTS.personal;
-                  return (
-                    <button
-                      key={`main-cat-${cat.id}`}
-                      ref={(el) => {
-                        mainTabRefs.current[cat.id] = el;
-                      }}
-                      id={`gallery-tab-${cat.id}`}
-                      type="button"
-                      role="tab"
-                      aria-selected={isActive}
-                      tabIndex={isActive ? 0 : -1}
-                      onKeyDown={(e) => handleMainTabKeyDown(e, idx)}
-                      onClick={() => handleSelectMainCategory(cat.id)}
-                      className={cn(
-                        "relative rounded-full px-1.5 min-[360px]:px-2.5 sm:px-3.5 py-1.5 text-[10.5px] min-[360px]:text-[11px] sm:text-xs font-sans font-medium whitespace-nowrap transition-colors cursor-pointer select-none z-10 flex items-center gap-0.5 min-[360px]:gap-1 sm:gap-1.5 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-blue-600 dark:focus-visible:outline-blue-400",
-                        isActive
-                          ? "text-white dark:text-neutral-900"
-                          : "text-neutral-600 dark:text-neutral-400 hover:text-black dark:hover:text-white"
-                      )}
-                    >
-                      {isActive && (
-                        <motion.div
-                          layoutId="mainCategoryPill"
-                          transition={PILL_SPRING}
-                          className="absolute inset-0 rounded-full bg-neutral-900 dark:bg-white shadow-sm -z-10"
-                        />
-                      )}
-                      <span>{cat.label}</span>
-                      <span
-                        className={cn(
-                          "text-[0.5625rem] min-[360px]:text-[0.625rem] tabular-nums font-mono",
-                          isActive ? "opacity-90" : "opacity-75"
-                        )}
-                      >
-                        ({count})
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-
-              <div
-                ref={galleryScrollContainerRef}
-                onScroll={handleGalleryScroll}
-                className="w-full flex-1 min-h-0 overflow-y-auto py-1 flex flex-col no-scrollbar"
-              >
-                {mainCategory === "tws" && (
-                  <motion.div
-                    initial={{ opacity: 0 }}
-                    animate={{ opacity: 1 }}
-                    transition={{ duration: shouldReduceMotion ? 0.08 : 0.16 }}
-                    className="mb-3 shrink-0"
-                  >
-                    <div className="grid grid-rows-2 grid-flow-col auto-cols-max gap-1.5 overflow-x-auto no-scrollbar py-0.5 max-w-full">
-                      <button
-                        type="button"
-                        aria-pressed={twsSubCategory === "all"}
-                        onClick={() => handleSelectTwsSubCategory("all")}
-                        className={cn(
-                          "px-3 py-1 rounded-full text-xs font-sans font-medium whitespace-nowrap transition-colors cursor-pointer text-left border tabular-nums focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 dark:focus-visible:outline-blue-400",
-                          twsSubCategory === "all"
-                            ? "bg-neutral-800 text-white dark:bg-white dark:text-neutral-900 border-transparent shadow-xs"
-                            : "bg-neutral-100 dark:bg-neutral-800/80 text-neutral-600 dark:text-neutral-400 hover:text-black dark:hover:text-white border-neutral-200/70 dark:border-neutral-700/70"
-                        )}
-                      >
-                        全部 TWS 项目 ({PHOTO_COUNTS.tws})
-                      </button>
-
-                      {photoProjects
-                        .filter((p) => p.group === "tws")
-                        .map((p) => (
-                          <button
-                            key={`tws-sub-${p.id}`}
-                            type="button"
-                            aria-pressed={twsSubCategory === p.id}
-                            onClick={() => handleSelectTwsSubCategory(p.id)}
-                            className={cn(
-                              "px-3 py-1 rounded-full text-xs font-sans font-medium whitespace-nowrap transition-colors cursor-pointer text-left border tabular-nums focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 dark:focus-visible:outline-blue-400",
-                              twsSubCategory === p.id
-                                ? "bg-neutral-800 text-white dark:bg-white dark:text-neutral-900 border-transparent shadow-xs"
-                                : "bg-neutral-100 dark:bg-neutral-800/80 text-neutral-600 dark:text-neutral-400 hover:text-black dark:hover:text-white border-neutral-200/70 dark:border-neutral-700/70"
-                            )}
-                          >
-                            {p.title} ({p.photos.length})
-                          </button>
-                        ))}
-                    </div>
-                  </motion.div>
-                )}
-
-                <section
-                  key={`${mainCategory}-${twsSubCategory}`}
-                  role="tabpanel"
-                  aria-label="照片画廊"
-                  aria-labelledby={`gallery-tab-${mainCategory}`}
-                  className="grid w-full grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3 pt-1"
-                >
-                  {visibleViewerImages.map((img, idx) => {
-                    const isHidden = hiddenThumbId === img.id || activePhotoId === img.id;
-                    return (
-                      <button
-                        key={`grid-photo-${img.id}`}
-                        type="button"
-                        data-photo-id={img.id}
-                        aria-label={`查看 ${img.alt}`}
-                        aria-haspopup="dialog"
-                        aria-expanded={activePhotoId === img.id}
-                        onClick={() => openPhoto(img.id)}
-                        className="relative aspect-[4/3] overflow-hidden rounded-lg bg-neutral-100 dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 group transition-transform duration-300 hover:scale-[1.01] hover:border-neutral-400 active:scale-[0.98] cursor-pointer text-left shadow-2xs focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 dark:focus-visible:outline-blue-400"
-                      >
-                        {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img
-                          data-thumb-img=""
-                          src={img.thumbnailSrc}
-                          alt={img.alt}
-                          width={img.width}
-                          height={img.height}
-                          loading={idx < 8 ? "eager" : "lazy"}
-                          decoding="async"
-                          draggable={false}
-                          className={cn(
-                            "block size-full object-cover transition-transform duration-300 group-hover:scale-105",
-                            isHidden ? "opacity-0" : "opacity-100"
-                          )}
-                        />
-                        <div className="absolute inset-x-0 bottom-0 p-1.5 bg-gradient-to-t from-black/70 via-black/30 to-transparent opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity pointer-events-none">
-                          <span className="text-[0.6875rem] font-sans font-medium text-white truncate block drop-shadow-sm">
-                            {img.caption}
-                          </span>
-                        </div>
-                      </button>
-                    );
-                  })}
-                </section>
-
-                <div ref={sentinelRef} className="h-10 w-full shrink-0" />
-              </div>
-            </div>
-
-            {/* 移动端右下角返回钮 */}
-            {activePhotoId === null && (
-              <div
-                onClick={(e) => e.stopPropagation()}
-                className="fixed bottom-[max(1.5rem,env(safe-area-inset-bottom))] right-[max(1.25rem,env(safe-area-inset-right))] sm:bottom-8 sm:right-8 sm:hidden z-20 flex flex-col items-end pointer-events-auto"
-              >
-                <button
-                  type="button"
-                  onClick={() => setIsGalleryOpen(false)}
-                  className={cn(
-                    "relative flex items-center justify-center size-9 sm:size-10 rounded-full",
-                    "after:content-[''] after:absolute after:-inset-1.5",
-                    "border transition-all duration-300 cursor-pointer shadow-xs active:scale-95",
-                    "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 dark:focus-visible:outline-blue-400",
-                    "bg-white/90 text-neutral-800 border-black/10 hover:border-black/20 hover:bg-white",
-                    "dark:bg-neutral-900/90 dark:text-neutral-200 dark:border-white/15 dark:hover:border-white/30 dark:hover:bg-neutral-800"
-                  )}
-                  aria-label="退出相册"
-                  title="退出相册"
-                >
-                  <X className="size-4" aria-hidden="true" />
-                </button>
-              </div>
-            )}
-          </div>
-        )}
-      </ModalShell>
-
-      <PhotoLightbox
-        images={viewerImages}
-        activeId={activePhotoId}
-        closingId={closingPhotoId}
-        onSelect={handleSelectPhotoInLightbox}
-        onClose={closePhoto}
-        onFinishClose={finishClose}
-        label="照片"
-      />
+      {/* ==================== 3. 按需懒加载总照片墙画廊 & 灯箱 ==================== */}
+      {hasOpenedGallery && (
+        <LazyPhotoGalleryModal
+          open={isGalleryOpen}
+          request={galleryRequest}
+          onOpenChange={setIsGalleryOpen}
+        />
+      )}
 
       {/* ==================== 4. 视频项目播放弹窗 ==================== */}
       <ModalShell

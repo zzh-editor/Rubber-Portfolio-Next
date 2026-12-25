@@ -7,16 +7,14 @@ import React, {
   useRef,
   useId,
   useCallback,
-  useMemo,
 } from "react";
 import dynamic from "next/dynamic";
 import Image from "next/image";
 import { motion, useReducedMotion, useMotionValue, animate } from "motion/react";
 import { Download } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { useSound } from "@/lib/sound";
+import { unlockRuidoAudio, useRuidoSound } from "@/lib/sound";
 import { useTheme } from "@/components/ThemeProvider";
-import { getSharedPaperTextures } from "@/lib/paper-texture";
 import { ModalShell } from "@/components/ui/modal-shell";
 import { SITE_PROFILE, SOCIAL_LINKS } from "@/data/site-content";
 import type {
@@ -31,12 +29,67 @@ const CrumpledPaperStage = dynamic(
 
 type SheetPhase = "collapsed" | "unfolding" | "open" | "crumpling";
 
-/** 同帧计算 WebGL 3D 纸张与顶层 CSS 纸张卡片的平滑重叠不透明度（零闪顿交接） */
-function applyCardHandoffOpacity(el: HTMLElement | null, t: number) {
-  if (!el) return;
+/** 同帧同步 WebGL 3D 纸张与顶层 CSS 纸张卡片的平滑重叠不透明度（零闪顿交接） */
+function syncCardHandoffOpacity(
+  el: HTMLElement | null,
+  motionVal: ReturnType<typeof useMotionValue<number>>,
+  t: number
+) {
   const u = Math.max(0, Math.min(1, (t - 0.72) / 0.28));
   const alpha = u * u * (3 - 2 * u);
-  el.style.opacity = alpha.toFixed(4);
+  motionVal.jump(alpha);
+  if (el) {
+    el.style.opacity = alpha.toFixed(4);
+  }
+}
+
+/**
+ * 原生 <dialog>.showModal() 会将外部 document.body 设为 inert，
+ * 非 HTTPS 或受限 WebView 兜底复制必须把 <textarea> 挂在 <dialog> 内部。
+ */
+function fallbackCopyInModal(text: string, modalContainer: HTMLElement | null): boolean {
+  const mountRoot = modalContainer?.closest("dialog") ?? modalContainer ?? document.body;
+  const activeBefore = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  const restoreKeyboardFocus = Boolean(activeBefore?.matches(":focus-visible"));
+
+  const textarea = document.createElement("textarea");
+  textarea.value = text;
+  textarea.readOnly = true;
+  textarea.setAttribute("aria-hidden", "true");
+  textarea.tabIndex = -1;
+  textarea.style.cssText =
+    "position:fixed;top:0;left:0;width:1px;height:1px;padding:0;border:0;opacity:0;pointer-events:none;font-size:16px;-webkit-user-select:text;user-select:text;";
+  mountRoot.appendChild(textarea);
+
+  try {
+    textarea.focus({ preventScroll: true });
+    textarea.select();
+    textarea.setSelectionRange(0, text.length);
+    return document.execCommand("copy");
+  } catch {
+    return false;
+  } finally {
+    textarea.remove();
+    window.getSelection()?.removeAllRanges();
+    if (restoreKeyboardFocus && activeBefore?.isConnected) {
+      activeBefore.focus({ preventScroll: true });
+    }
+  }
+}
+
+async function copyTextWithFallback(
+  text: string,
+  modalContainer: HTMLElement | null
+): Promise<boolean> {
+  if (typeof window !== "undefined" && window.isSecureContext && navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      // iOS Safari / 微信等受限 WebView 可能拒绝异步 clipboard API，回退到同步 execCommand
+    }
+  }
+  return fallbackCopyInModal(text, modalContainer);
 }
 
 export function CrumpledPaperFooter() {
@@ -45,14 +98,13 @@ export function CrumpledPaperFooter() {
   const [phase, setPhase] = useState<SheetPhase>("collapsed");
   const [copiedWeChat, setCopiedWeChat] = useState(false);
   const [webglOk, setWebglOk] = useState(true);
+  const [activePaperTexUrl, setActivePaperTexUrl] = useState<string | undefined>(undefined);
   const { resolvedTheme } = useTheme();
   const isDark = resolvedTheme === "dark";
-
-  const paperTextures = useMemo(() => {
-    if (!hasRevealedOnce || typeof document === "undefined") return null;
-    return getSharedPaperTextures();
-  }, [hasRevealedOnce]);
-  const activePaperTexUrl = paperTextures ? (isDark ? paperTextures.darkUrl : paperTextures.lightUrl) : undefined;
+  const isDarkRef = useRef(isDark);
+  useLayoutEffect(() => {
+    isDarkRef.current = isDark;
+  }, [isDark]);
 
   const shouldReduceMotion = useReducedMotion();
   const sheetPanelRef = useRef<HTMLDivElement>(null);
@@ -63,14 +115,42 @@ export function CrumpledPaperFooter() {
 
   const tiltX = useMotionValue(0);
   const tiltY = useMotionValue(0);
+  const cardOpacity = useMotionValue(0);
 
-  const playUnfold = useSound("/sounds/paper-unfold.mp3");
-  const playCrumple = useSound("/sounds/paper-crumple.mp3");
+  const playClose = useRuidoSound("close");
+  const playCopySuccess = useRuidoSound("success");
 
-  // 监测底部技能板块，到达时滚入纸团并按需加载 WebGL 舞台
+  // 监测底部技能板块：接近视口时按需预取 WebGL 与当前主题纸张纹理，进入视口时滚入纸团
   useEffect(() => {
     const targetEl = document.getElementById("skills");
     if (!targetEl) return;
+
+    let prewarmed = false;
+    const conn = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection;
+
+    const warmAssets = () => {
+      if (prewarmed || conn?.saveData) return;
+      prewarmed = true;
+      void Promise.all([
+        import("@/components/ui/crumpled-ball-3d"),
+        import("@/lib/paper-texture"),
+      ]).then(([ballMod, texMod]) => {
+        const darkNow = isDarkRef.current;
+        ballMod.prewarmCrumpledPaper(darkNow);
+        setActivePaperTexUrl(texMod.getBakedCardTextureUrl(darkNow ? "dark" : "light"));
+      });
+    };
+
+    const prewarmObserver = new IntersectionObserver(
+      ([entry]) => {
+        if (entry.isIntersecting) {
+          warmAssets();
+          prewarmObserver.disconnect();
+        }
+      },
+      { rootMargin: "0px 0px 650px 0px", threshold: 0 }
+    );
+    prewarmObserver.observe(targetEl);
 
     const observer = new IntersectionObserver(
       ([entry]) => {
@@ -83,34 +163,30 @@ export function CrumpledPaperFooter() {
           setPhase("collapsed");
         }
       },
-      { rootMargin: "0px 0px -10% 0px", threshold: 0 }
+      { rootMargin: "0px 0px -48px 0px", threshold: 0 }
     );
 
     observer.observe(targetEl);
 
-    const prefetch = () => {
-      void import("@/components/ui/crumpled-ball-3d");
-    };
-    const win = window as Window & {
-      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
-      cancelIdleCallback?: (id: number) => void;
-    };
-    let timerId: number | undefined;
-    let idleId: number | undefined;
-    if (typeof win.requestIdleCallback === "function") {
-      idleId = win.requestIdleCallback(prefetch, { timeout: 2000 });
-    } else {
-      timerId = window.setTimeout(prefetch, 1200);
-    }
-
     return () => {
+      prewarmObserver.disconnect();
       observer.disconnect();
-      if (idleId !== undefined && typeof win.cancelIdleCallback === "function") {
-        win.cancelIdleCallback(idleId);
-      }
-      if (timerId !== undefined) window.clearTimeout(timerId);
     };
   }, []);
+
+  // 当已显示或展开过纸团且主题切换时，按需同步对应主题的烘焙纸纹
+  useEffect(() => {
+    if (!hasRevealedOnce) return;
+    let cancelled = false;
+    void import("@/lib/paper-texture").then((texMod) => {
+      if (!cancelled) {
+        setActivePaperTexUrl(texMod.getBakedCardTextureUrl(isDark ? "dark" : "light"));
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [hasRevealedOnce, isDark]);
 
   // 关闭时清理复制定时器；画廊或视频弹窗开启时收起信笺避免双模态叠加
   useEffect(() => {
@@ -165,34 +241,40 @@ export function CrumpledPaperFooter() {
     const el = sheetPanelRef.current;
     const r = el?.getBoundingClientRect();
     if (!r || r.width <= 0 || r.height <= 0 || !stageHandleRef.current || !webglOk || shouldReduceMotion) {
+      cardOpacity.jump(1);
       if (el) el.style.opacity = "1";
       queueMicrotask(() => setPhase("open"));
       return;
     }
     const rect: PaperStageRect = { left: r.left, top: r.top, width: r.width, height: r.height };
     lastRectRef.current = rect;
-    applyCardHandoffOpacity(el, 0);
+    syncCardHandoffOpacity(el, cardOpacity, 0);
     stageHandleRef.current.unfoldTo(
       rect,
-      (t) => applyCardHandoffOpacity(sheetPanelRef.current, t),
+      (t) => syncCardHandoffOpacity(sheetPanelRef.current, cardOpacity, t),
       () => {
+        cardOpacity.jump(1);
         setPhase((cur) => (cur === "unfolding" ? "open" : cur));
       }
     );
-  }, [phase, webglOk, shouldReduceMotion]);
+  }, [phase, webglOk, shouldReduceMotion, cardOpacity]);
 
   const handleOpenSheet = () => {
-    playUnfold();
+    unlockRuidoAudio();
     if (!webglOk || shouldReduceMotion) {
+      cardOpacity.jump(1);
       setPhase("open");
     } else {
+      cardOpacity.jump(0);
       setPhase("unfolding");
     }
   };
 
   const handleRequestClose = useCallback(() => {
     if (phase === "collapsed" || phase === "crumpling") return;
-    resetTilt();
+    // 先立即归零 3D 倾斜角度再测量矩形，避免透视变形导致揉纸起手位置偏移
+    tiltX.jump(0);
+    tiltY.jump(0);
 
     const r = sheetPanelRef.current?.getBoundingClientRect();
     const rect =
@@ -200,37 +282,40 @@ export function CrumpledPaperFooter() {
         ? { left: r.left, top: r.top, width: r.width, height: r.height }
         : lastRectRef.current;
 
+    playClose();
+
     if (!webglOk || shouldReduceMotion || !stageHandleRef.current || !rect) {
+      cardOpacity.jump(0);
       setPhase("collapsed");
       return;
     }
 
-    playCrumple();
+    cardOpacity.jump(1);
     setPhase("crumpling");
     stageHandleRef.current.crumpleFrom(
       rect,
-      (t) => applyCardHandoffOpacity(sheetPanelRef.current, t),
+      (t) => syncCardHandoffOpacity(sheetPanelRef.current, cardOpacity, t),
       () => {
+        cardOpacity.jump(0);
         setPhase("collapsed");
       }
     );
-  }, [phase, webglOk, shouldReduceMotion, resetTilt, playCrumple]);
+  }, [phase, webglOk, shouldReduceMotion, tiltX, tiltY, cardOpacity, playClose]);
 
   const handleCopyWeChat = async (val?: string) => {
     if (!val) return;
-    try {
-      await navigator.clipboard.writeText(val);
-      setCopiedWeChat(true);
-      if (copyTimerRef.current !== undefined) {
-        window.clearTimeout(copyTimerRef.current);
-      }
-      copyTimerRef.current = window.setTimeout(() => {
-        setCopiedWeChat(false);
-        copyTimerRef.current = undefined;
-      }, 2400);
-    } catch {
-      // 容错兜底
+    const ok = await copyTextWithFallback(val, sheetPanelRef.current);
+    unlockRuidoAudio();
+    if (!ok) return;
+    playCopySuccess();
+    setCopiedWeChat(true);
+    if (copyTimerRef.current !== undefined) {
+      window.clearTimeout(copyTimerRef.current);
     }
+    copyTimerRef.current = window.setTimeout(() => {
+      setCopiedWeChat(false);
+      copyTimerRef.current = undefined;
+    }, 2400);
   };
 
   const isDialogMounted = phase !== "collapsed";
@@ -269,9 +354,10 @@ export function CrumpledPaperFooter() {
         </div>
       )}
 
-      {/* 3. 右下角交互热区（精准覆盖 3D 纸团） */}
+      {/* 3. 右下角交互热区（精准覆盖 3D 纸团，由 ruido useBind 自动播放 open） */}
       <button
         type="button"
+        data-ruido="open"
         onClick={handleOpenSheet}
         aria-label="展开联系方式与个人信息"
         aria-hidden={!isVisible || phase !== "collapsed"}
@@ -309,7 +395,7 @@ export function CrumpledPaperFooter() {
                     backgroundImage: activePaperTexUrl ? `url(${activePaperTexUrl})` : undefined,
                   }
                 : {
-                    opacity: phase === "open" ? 1 : 0,
+                    opacity: cardOpacity,
                     backgroundImage: activePaperTexUrl ? `url(${activePaperTexUrl})` : undefined,
                     rotateX: tiltX,
                     rotateY: tiltY,
@@ -387,7 +473,7 @@ export function CrumpledPaperFooter() {
                       onClick={() => handleCopyWeChat(social.copyValue)}
                       aria-label="复制微信号"
                       title="点击复制微信"
-                      className="p-2 min-[370px]:p-2.5 rounded-lg transition-transform duration-200 hover:scale-125 active:scale-95 cursor-pointer relative focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 dark:focus-visible:outline-[#21140a]"
+                      className="p-2.5 touch-manipulation rounded-lg transition-transform duration-200 hover:scale-125 active:scale-95 cursor-pointer relative focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 dark:focus-visible:outline-[#21140a]"
                     >
                       <Image
                         src={social.icon}
@@ -401,7 +487,7 @@ export function CrumpledPaperFooter() {
                         <span
                           role="status"
                           aria-live="polite"
-                          className="absolute -top-7 left-1/2 -translate-x-1/2 px-2 py-0.5 rounded text-[0.625rem] font-medium bg-blue-600 dark:bg-[#1f140b] text-white dark:text-[#faf2e6] whitespace-nowrap shadow-sm pointer-events-none"
+                          className="absolute -top-7 left-1/2 -translate-x-1/2 z-30 px-2 py-0.5 rounded text-[0.625rem] font-medium bg-blue-600 dark:bg-[#1f140b] text-white dark:text-[#faf2e6] whitespace-nowrap shadow-sm pointer-events-none"
                         >
                           微信号已复制
                         </span>

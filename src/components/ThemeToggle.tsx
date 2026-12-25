@@ -5,7 +5,7 @@ import { Sun, Moon } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
 import { useTheme } from "@/components/ThemeProvider";
 import { cn } from "@/lib/utils";
-import { useSound } from "@/lib/sound";
+import { useRuidoSound } from "@/lib/sound";
 import { THEME_TRANSITION_MS } from "@/lib/theme";
 
 const emptySubscribe = () => () => {};
@@ -21,8 +21,8 @@ function useMounted() {
 export function ThemeToggle({ className }: { className?: string }) {
   const { resolvedTheme, setTheme } = useTheme();
   const mounted = useMounted();
-  const playNightToDay = useSound("/sounds/night-to-day.mp3");
-  const playDayToNight = useSound("/sounds/day-to-night.mp3");
+  const playNightToDay = useRuidoSound("nightToDay");
+  const playDayToNight = useRuidoSound("dayToNight");
 
   if (!mounted) {
     return (

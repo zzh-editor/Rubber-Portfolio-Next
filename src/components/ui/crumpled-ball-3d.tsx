@@ -2,8 +2,11 @@
 
 import * as React from "react";
 import * as THREE from "three";
-import gsap from "gsap";
-import { createCrumpleFieldParams, getSharedPaperTextures } from "@/lib/paper-texture";
+import {
+  createCrumpleFieldParams,
+  getBakedCardTextureUrl,
+  getPaperBaseCanvases,
+} from "@/lib/paper-texture";
 
 const SHEET_ASPECT = 348 / 318;
 
@@ -60,11 +63,36 @@ function mulberry(seed: number) {
   };
 }
 
-const SEG_X = 88;
-const SEG_Y = 110;
+const SEG_X = 64;
+const SEG_Y = 80;
 const HALF_DIAG = Math.hypot(SHEET_ASPECT / 2, 0.5);
 const C0 = 0.55;
 const R_BALL = (HALF_DIAG * C0) / (0.95 * Math.PI);
+const DEFAULT_SEED = 1013 + 2 * 7919;
+
+const easeOutCubic = (u: number) => 1 - (1 - u) ** 3;
+const easeInOutCubic = (u: number) =>
+  u < 0.5 ? 4 * u * u * u : 1 - ((-2 * u + 2) ** 3) / 2;
+
+let sharedGeomSeed: number | null = null;
+let sharedGeom: THREE.PlaneGeometry | null = null;
+
+function getSharedCrumpledGeometry(seed: number): THREE.PlaneGeometry {
+  if (sharedGeom && sharedGeomSeed === seed) {
+    return sharedGeom;
+  }
+  sharedGeom = crumpleGeometry(seed);
+  sharedGeomSeed = seed;
+  return sharedGeom;
+}
+
+/** 提前在空闲帧预热 3D 纸团几何体与当前主题纹理，避免滚入 #skills 时突发阻塞 */
+export function prewarmCrumpledPaper(isDark: boolean) {
+  if (typeof document === "undefined") return;
+  getPaperBaseCanvases(DEFAULT_SEED);
+  getBakedCardTextureUrl(isDark ? "dark" : "light", DEFAULT_SEED);
+  getSharedCrumpledGeometry(DEFAULT_SEED);
+}
 
 function crumpleGeometry(seed: number) {
   const g = new THREE.PlaneGeometry(SHEET_ASPECT, 1, SEG_X, SEG_Y);
@@ -431,23 +459,23 @@ export function CrumpledPaperStage({
       const camera = new THREE.PerspectiveCamera(24, 1, 10, 20000);
       const aniso = renderer.capabilities.getMaxAnisotropy();
 
-      const seed = 1013 + 2 * 7919;
+      const seed = DEFAULT_SEED;
       const r = mulberry(seed + 5);
-      const sharedTex = getSharedPaperTextures(seed);
+      const sharedBase = getPaperBaseCanvases(seed);
 
-      const texLight = new THREE.CanvasTexture(sharedTex.lightCanvas);
+      const texLight = new THREE.CanvasTexture(sharedBase.lightCanvas);
       texLight.colorSpace = THREE.NoColorSpace;
       texLight.anisotropy = aniso;
       texLight.generateMipmaps = true;
       texLight.minFilter = THREE.LinearMipmapLinearFilter;
 
-      const texDark = new THREE.CanvasTexture(sharedTex.darkCanvas);
+      const texDark = new THREE.CanvasTexture(sharedBase.darkCanvas);
       texDark.colorSpace = THREE.NoColorSpace;
       texDark.anisotropy = aniso;
       texDark.generateMipmaps = true;
       texDark.minFilter = THREE.LinearMipmapLinearFilter;
 
-      const geom = crumpleGeometry(seed);
+      const geom = getSharedCrumpledGeometry(seed);
       const sheetUniforms = {
         uT: { value: 0 },
         uK: { value: 1 / R_BALL },
@@ -495,12 +523,14 @@ export function CrumpledPaperStage({
       shadow.frustumCulled = false;
       scene.add(shadow);
 
-      let W = Math.max(host.clientWidth || window.innerWidth, 1);
-      let H = Math.max(host.clientHeight || window.innerHeight, 1);
-      let ball = computeBallLayout(W, H);
+      const initW = Math.max(host.clientWidth || window.innerWidth, 1);
+      const initH = Math.max(host.clientHeight || window.innerHeight, 1);
+      let W = 0;
+      let H = 0;
+      let ball = computeBallLayout(initW, initH);
       let targetRect: PaperStageRect = {
-        left: W - 368,
-        top: H - 340,
+        left: initW - 368,
+        top: initH - 340,
         width: 348,
         height: 318,
       };
@@ -519,20 +549,41 @@ export function CrumpledPaperStage({
         hiddenWhileOpen: initiallyOpen,
       };
 
-      let raf = 0;
-      let physicsRaf = 0;
-      let lastPhysicsTime = 0;
-      let renderPending = false;
+      interface ScalarTween {
+        from: number;
+        to: number;
+        start: number;
+        duration: number;
+        ease: (u: number) => number;
+        onUpdate?: (val: number) => void;
+        onComplete?: () => void;
+      }
 
-      const stopRollLoop = () => {
-        if (physicsRaf) {
-          cancelAnimationFrame(physicsRaf);
-          physicsRaf = 0;
+      let hideRaf = 0;
+      let frameRaf = 0;
+      let lastPhysicsTime = 0;
+      let rollActive = false;
+      let tTween: ScalarTween | null = null;
+      let opacityTween: ScalarTween | null = null;
+
+      const cancelPendingHide = () => {
+        if (hideRaf) {
+          cancelAnimationFrame(hideRaf);
+          hideRaf = 0;
+        }
+      };
+
+      const stopLoop = () => {
+        rollActive = false;
+        tTween = null;
+        opacityTween = null;
+        if (frameRaf) {
+          cancelAnimationFrame(frameRaf);
+          frameRaf = 0;
         }
       };
 
       const drawFrame = () => {
-        renderPending = false;
         if (disposed) return;
 
         if (state.hiddenWhileOpen) {
@@ -629,65 +680,82 @@ export function CrumpledPaperStage({
         renderer.render(scene, camera);
       };
 
-      const requestRender = () => {
-        if (disposed || renderPending) return;
-        renderPending = true;
-        raf = requestAnimationFrame(drawFrame);
-      };
-
-      const stepRollPhysics = (now: number) => {
-        physicsRaf = 0;
+      const stepFrame = (now: number) => {
+        frameRaf = 0;
         if (disposed) return;
 
-        const dt = Math.min(0.032, Math.max(0.001, (now - lastPhysicsTime) / 1000));
-        lastPhysicsTime = now;
-        const subDt = dt * 0.5;
+        if (rollActive) {
+          const dt = Math.min(0.032, Math.max(0.001, (now - lastPhysicsTime) / 1000));
+          lastPhysicsTime = now;
+          const subDt = dt * 0.5;
 
-        for (let step = 0; step < 2; step++) {
-          if (state.targetVisible) {
-            const acc = -48 * state.rollPos - 10.8 * state.rollVel;
-            state.rollVel += acc * subDt;
-            state.rollPos += state.rollVel * subDt;
-          } else {
-            const acc = 9.2 + Math.max(0, state.rollPos) * 15.5 - state.rollVel * 1.1;
-            state.rollVel += acc * subDt;
-            state.rollPos += state.rollVel * subDt;
+          for (let step = 0; step < 2; step++) {
+            if (state.targetVisible) {
+              const acc = -48 * state.rollPos - 10.8 * state.rollVel;
+              state.rollVel += acc * subDt;
+              state.rollPos += state.rollVel * subDt;
+            } else {
+              const acc = 9.2 + Math.max(0, state.rollPos) * 15.5 - state.rollVel * 1.1;
+              state.rollVel += acc * subDt;
+              state.rollPos += state.rollVel * subDt;
+            }
+          }
+
+          if (
+            state.targetVisible &&
+            Math.abs(state.rollPos) < 0.0006 &&
+            Math.abs(state.rollVel) < 0.002
+          ) {
+            state.rollPos = 0;
+            state.rollVel = 0;
+            rollActive = false;
+          } else if (!state.targetVisible && state.rollPos >= 1.02) {
+            state.rollPos = 1.02;
+            state.rollVel = 0;
+            rollActive = false;
           }
         }
 
-        if (
-          state.targetVisible &&
-          Math.abs(state.rollPos) < 0.0006 &&
-          Math.abs(state.rollVel) < 0.002
-        ) {
-          state.rollPos = 0;
-          state.rollVel = 0;
-          drawFrame();
-          return;
+        let completedTTween: ScalarTween | null = null;
+        if (tTween) {
+          const u = Math.min(1, Math.max(0, (now - tTween.start) / tTween.duration));
+          state.t = tTween.from + (tTween.to - tTween.from) * tTween.ease(u);
+          tTween.onUpdate?.(state.t);
+          if (u >= 1) {
+            completedTTween = tTween;
+            tTween = null;
+          }
         }
 
-        if (!state.targetVisible && state.rollPos >= 1.02) {
-          state.rollPos = 1.02;
-          state.rollVel = 0;
-          drawFrame();
-          return;
+        let completedOpacityTween: ScalarTween | null = null;
+        if (opacityTween) {
+          const u = Math.min(1, Math.max(0, (now - opacityTween.start) / opacityTween.duration));
+          state.opacity = opacityTween.from + (opacityTween.to - opacityTween.from) * opacityTween.ease(u);
+          if (u >= 1) {
+            completedOpacityTween = opacityTween;
+            opacityTween = null;
+          }
         }
 
         drawFrame();
-        physicsRaf = requestAnimationFrame(stepRollPhysics);
+        completedTTween?.onComplete?.();
+        completedOpacityTween?.onComplete?.();
+
+        if (!disposed && (rollActive || tTween || opacityTween)) {
+          frameRaf = requestAnimationFrame(stepFrame);
+        }
       };
 
-      const startRollLoop = () => {
-        if (disposed || physicsRaf) return;
+      const scheduleFrame = () => {
+        if (disposed || frameRaf) return;
         lastPhysicsTime = performance.now();
-        physicsRaf = requestAnimationFrame(stepRollPhysics);
+        frameRaf = requestAnimationFrame(stepFrame);
       };
 
-      const onResize = () => {
-        if (!host || disposed) return;
-        const w = host.clientWidth;
-        const h = host.clientHeight;
-        if (w > 0 && h > 0) {
+      const syncHostMetrics = (force = false) => {
+        const w = host.clientWidth || window.innerWidth;
+        const h = host.clientHeight || window.innerHeight;
+        if (w > 0 && h > 0 && (force || w !== W || h !== H)) {
           W = w;
           H = h;
           ball = computeBallLayout(w, h);
@@ -697,11 +765,27 @@ export function CrumpledPaperStage({
           camera.near = 10;
           camera.far = camera.position.z * 4;
           camera.updateProjectionMatrix();
-          drawFrame();
         }
       };
 
-      onResize();
+      const toHostLocalRect = (rect: PaperStageRect): PaperStageRect => {
+        const hostRect = host.getBoundingClientRect();
+        return {
+          left: rect.left - hostRect.left,
+          top: rect.top - hostRect.top,
+          width: rect.width,
+          height: rect.height,
+        };
+      };
+
+      const onResize = () => {
+        if (!host || disposed) return;
+        syncHostMetrics();
+        drawFrame();
+      };
+
+      syncHostMetrics(true);
+      drawFrame();
       const ro = new ResizeObserver(onResize);
       ro.observe(host);
 
@@ -714,88 +798,101 @@ export function CrumpledPaperStage({
           state.targetVisible = visible;
           const reduced = propsRef.current.reducedMotion;
           if (reduced) {
-            stopRollLoop();
+            rollActive = false;
             state.rollPos = 0;
             state.rollVel = 0;
-            gsap.to(state, {
-              opacity: visible ? 1 : 0,
-              duration: 0.18,
-              overwrite: "auto",
-              onUpdate: requestRender,
-            });
+            opacityTween = {
+              from: state.opacity,
+              to: visible ? 1 : 0,
+              start: performance.now(),
+              duration: 180,
+              ease: easeOutCubic,
+            };
+            scheduleFrame();
             return;
           }
-          gsap.killTweensOf(state, "opacity");
+          opacityTween = null;
           state.opacity = 1;
           if (visible && state.rollPos > 0.85 && state.rollVel >= -0.2) {
             state.rollVel = -2.35;
           }
-          startRollLoop();
+          rollActive = true;
+          scheduleFrame();
         },
         unfoldTo(
           rect: PaperStageRect,
           onProgress?: (t: number) => void,
           onSettled?: () => void
         ) {
-          stopRollLoop();
+          cancelPendingHide();
+          rollActive = false;
+          syncHostMetrics();
           state.launchRollPos = state.rollPos;
-          targetRect = rect;
+          targetRect = toHostLocalRect(rect);
           state.hiddenWhileOpen = false;
-          gsap.killTweensOf(state, "t");
-          gsap.to(state, {
-            t: 1,
-            duration: 0.62,
-            ease: "power3.out",
-            onUpdate: () => {
-              drawFrame();
-              onProgress?.(state.t);
-            },
+          const from = state.t;
+          tTween = {
+            from,
+            to: 1,
+            start: performance.now(),
+            duration: Math.max(120, (1 - from) * 620),
+            ease: easeOutCubic,
+            onUpdate: (val) => onProgress?.(val),
             onComplete: () => {
               onProgress?.(1);
               state.rollPos = 0;
               state.rollVel = 0;
               state.launchRollPos = 0;
-              state.hiddenWhileOpen = true;
-              drawFrame();
               onSettled?.();
+              // 等待顶层 CSS 卡片完成合成上屏后再隐藏 WebGL 展平帧，避免一帧空档
+              hideRaf = requestAnimationFrame(() => {
+                hideRaf = 0;
+                if (disposed || state.t < 0.999) return;
+                state.hiddenWhileOpen = true;
+                drawFrame();
+              });
             },
-          });
+          };
+          scheduleFrame();
         },
         crumpleFrom(
           rect: PaperStageRect,
           onProgress?: (t: number) => void,
           onSettled?: () => void
         ) {
-          stopRollLoop();
-          targetRect = rect;
+          cancelPendingHide();
+          rollActive = false;
+          syncHostMetrics();
+          targetRect = toHostLocalRect(rect);
           state.launchRollPos = 0;
           state.rollPos = 0;
           state.rollVel = 0;
+          const startT = state.hiddenWhileOpen ? 1 : state.t;
           state.hiddenWhileOpen = false;
-          state.t = 1;
+          state.t = startT;
           drawFrame();
-          onProgress?.(1);
-          gsap.killTweensOf(state, "t");
-          gsap.to(state, {
-            t: 0,
-            duration: 0.58,
-            ease: "power3.inOut",
-            onUpdate: () => {
-              drawFrame();
-              onProgress?.(state.t);
-            },
+          onProgress?.(startT);
+          tTween = {
+            from: startT,
+            to: 0,
+            start: performance.now(),
+            duration: Math.max(120, startT * 580),
+            ease: easeInOutCubic,
+            onUpdate: (val) => onProgress?.(val),
             onComplete: () => {
               onProgress?.(0);
               onSettled?.();
             },
-          });
+          };
+          scheduleFrame();
         },
         resetBall() {
-          gsap.killTweensOf(state, "t");
+          cancelPendingHide();
+          tTween = null;
           state.hiddenWhileOpen = false;
           state.t = 0;
           state.launchRollPos = 0;
-          requestRender();
+          scheduleFrame();
         },
       };
 
@@ -808,12 +905,10 @@ export function CrumpledPaperStage({
       return () => {
         disposed = true;
         stageRef.current = null;
-        stopRollLoop();
-        if (raf) cancelAnimationFrame(raf);
+        cancelPendingHide();
+        stopLoop();
         ro.disconnect();
-        gsap.killTweensOf(state);
         renderer.dispose();
-        geom.dispose();
         sheetMat.dispose();
         shadowGeom.dispose();
         shadowMat.dispose();

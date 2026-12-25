@@ -4,6 +4,7 @@ import * as React from "react";
 import { flushSync } from "react-dom";
 import {
   getDeviceTimeTheme,
+  getMsUntilNextThemeBoundary,
   syncDocumentThemeColor,
   THEME_COLORS,
   type ThemeMode,
@@ -37,7 +38,7 @@ function applyThemeToDom(mode: ThemeMode) {
   const bg = THEME_COLORS[mode];
   root.classList.remove("light", "dark");
   root.classList.add(mode);
-  root.style.colorScheme = mode;
+  root.style.colorScheme = mode === "light" ? "only light" : "dark";
   root.style.backgroundColor = bg;
   if (document.body) {
     document.body.style.backgroundColor = bg;
@@ -72,6 +73,17 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     applyThemeToDom(getInitialTheme());
     lastAutoThemeRef.current = getDeviceTimeTheme();
 
+    let timerId: number | undefined;
+
+    const scheduleNextBoundary = () => {
+      if (timerId !== undefined) window.clearTimeout(timerId);
+      const waitMs = getMsUntilNextThemeBoundary();
+      timerId = window.setTimeout(() => {
+        syncAtScheduleBoundary();
+        scheduleNextBoundary();
+      }, waitMs);
+    };
+
     const syncAtScheduleBoundary = () => {
       const autoNow = getDeviceTimeTheme();
       if (lastAutoThemeRef.current !== null && autoNow !== lastAutoThemeRef.current) {
@@ -81,14 +93,20 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
       }
     };
 
-    const intervalId = window.setInterval(syncAtScheduleBoundary, 15000);
-    window.addEventListener("focus", syncAtScheduleBoundary);
-    document.addEventListener("visibilitychange", syncAtScheduleBoundary);
+    const onWake = () => {
+      if (document.visibilityState === "hidden") return;
+      syncAtScheduleBoundary();
+      scheduleNextBoundary();
+    };
+
+    scheduleNextBoundary();
+    window.addEventListener("focus", onWake);
+    document.addEventListener("visibilitychange", onWake);
 
     return () => {
-      window.clearInterval(intervalId);
-      window.removeEventListener("focus", syncAtScheduleBoundary);
-      document.removeEventListener("visibilitychange", syncAtScheduleBoundary);
+      if (timerId !== undefined) window.clearTimeout(timerId);
+      window.removeEventListener("focus", onWake);
+      document.removeEventListener("visibilitychange", onWake);
     };
   }, []);
 

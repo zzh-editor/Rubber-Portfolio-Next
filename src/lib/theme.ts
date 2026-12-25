@@ -68,5 +68,20 @@ export function getDeviceTimeTheme(date: Date = new Date()): ThemeMode {
   return totalMinutes >= 480 && totalMinutes <= 1080 ? "light" : "dark";
 }
 
+/** 计算距下一个自动主题切换边界（08:00 或 18:01）的毫秒数 */
+export function getMsUntilNextThemeBoundary(date: Date = new Date()): number {
+  const next = new Date(date.getTime());
+  const totalMinutes = date.getHours() * 60 + date.getMinutes();
+  if (totalMinutes < 480) {
+    next.setHours(8, 0, 0, 50);
+  } else if (totalMinutes <= 1080) {
+    next.setHours(18, 1, 0, 50);
+  } else {
+    next.setDate(next.getDate() + 1);
+    next.setHours(8, 0, 0, 50);
+  }
+  return Math.max(1000, next.getTime() - date.getTime());
+}
+
 export const THEME_INIT_SCRIPT =
-  '(function(){try{localStorage.removeItem("theme")}catch(e){}var d=new Date(),m=d.getHours()*60+d.getMinutes(),t=m>=480&&m<=1080?"light":"dark",c=t==="dark"?"#0C0C0C":"#FFFFFF",r=document.documentElement;r.classList.remove("light","dark");r.classList.add(t);r.style.colorScheme=t;r.style.backgroundColor=c;var h=document.head;if(h){var ms=h.querySelectorAll(\'meta[name="theme-color"]\'),k=null;for(var i=0;i<ms.length;i++){if(!k&&!ms[i].hasAttribute("media")){k=ms[i]}else{ms[i].remove()}}if(!k){k=document.createElement("meta");k.setAttribute("name","theme-color");h.appendChild(k)}k.setAttribute("content",c)}})();';
+  '(function(){try{localStorage.removeItem("theme")}catch(e){}var d=new Date(),m=d.getHours()*60+d.getMinutes(),t=m>=480&&m<=1080?"light":"dark",c=t==="dark"?"#0C0C0C":"#FFFFFF",cs=t==="light"?"only light":"dark",r=document.documentElement;r.classList.remove("light","dark");r.classList.add(t);r.style.colorScheme=cs;r.style.backgroundColor=c;var h=document.head;if(h){var ms=h.querySelectorAll(\'meta[name="theme-color"]\'),k=null;for(var i=0;i<ms.length;i++){if(!k&&!ms[i].hasAttribute("media")){k=ms[i]}else{ms[i].remove()}}if(!k){k=document.createElement("meta");k.setAttribute("name","theme-color");h.appendChild(k)}k.setAttribute("content",c)}})();';

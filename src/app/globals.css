@@ -40,8 +40,9 @@
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 
-:root {
-  color-scheme: light;
+:root,
+.light {
+  color-scheme: only light;
 
   /* Light Theme */
   --bg-page: #FFFFFF;
@@ -127,14 +128,21 @@ html[data-beui-vt="circle-blur"]::view-transition-new(root) {
   z-index: 1;
 }
 
-/* Container alpha gradient mask: true Gaussian-blurred rounded rectangle with zero boundary lines */
+/* Container alpha gradient mask: pre-baked static PNG alpha mask (zero runtime SVG blur overhead) */
 .video-container-alpha-mask {
-  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1000 600' preserveAspectRatio='none'%3E%3Cdefs%3E%3Cfilter id='b' x='-20%25' y='-20%25' width='140%25' height='140%25'%3E%3CfeGaussianBlur stdDeviation='36'/%3E%3C/filter%3E%3C/defs%3E%3Crect x='130' y='100' width='740' height='400' rx='90' ry='90' fill='white' filter='url(%23b)'/%3E%3C/svg%3E");
-  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1000 600' preserveAspectRatio='none'%3E%3Cdefs%3E%3Cfilter id='b' x='-20%25' y='-20%25' width='140%25' height='140%25'%3E%3CfeGaussianBlur stdDeviation='36'/%3E%3C/filter%3E%3C/defs%3E%3Crect x='130' y='100' width='740' height='400' rx='90' ry='90' fill='white' filter='url(%23b)'/%3E%3C/svg%3E");
+  -webkit-mask-image: url("/images/hero-mask.png");
+  mask-image: url("/images/hero-mask.png");
   -webkit-mask-size: 100% 100%;
   mask-size: 100% 100%;
   -webkit-mask-repeat: no-repeat;
   mask-repeat: no-repeat;
+  transform: translateZ(0);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-hero-splash] {
+    display: none !important;
+  }
 }
 
 /* beUI Marquee 无限无缝位移关键帧 */
@@ -159,16 +167,26 @@ html[data-beui-vt="circle-blur"]::view-transition-new(root) {
 @media (prefers-reduced-motion: no-preference) {
   .animate-marquee {
     animation: marquee 30s linear infinite;
-    will-change: transform;
   }
   .animate-marquee-vertical {
     animation: marquee-vertical 30s linear infinite;
+  }
+  [data-marquee]:not([data-paused="true"]) [data-marquee-track] {
     will-change: transform;
   }
   [data-marquee][data-pause-on-hover="true"]:hover [data-marquee-track],
+  [data-marquee][data-pause-on-hover="true"]:focus-within [data-marquee-track],
   [data-marquee][data-paused="true"] [data-marquee-track] {
     animation-play-state: paused;
   }
+}
+
+/* 35mm 胶卷上下齿孔装饰条（单节点重复 SVG 图案替代 192 个离散 DOM 节点） */
+.film-sprocket-rail {
+  height: 8px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='18' height='8' viewBox='0 0 18 8'%3E%3Crect x='0.5' y='0.5' width='5' height='7' rx='1.5' fill='rgba(64,64,64,0.8)' stroke='rgba(82,82,82,0.3)' stroke-width='1'/%3E%3C/svg%3E");
+  background-repeat: repeat-x;
+  background-size: 18px 8px;
 }
 
 /* 横向滚动渐隐边缘提示（多节点平滑 scrim + Scroll-Driven Animations / IntersectionObserver 降级） */

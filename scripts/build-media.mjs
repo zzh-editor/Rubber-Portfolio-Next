@@ -16,6 +16,7 @@ const VIDEO_THUMB_OUT = path.join(MEDIA_OUT_ROOT, "thumbs", "video");
 const PHOTO_THUMB_OUT = path.join(MEDIA_OUT_ROOT, "thumbs", "photography");
 const PHOTO_FULL_OUT = path.join(MEDIA_OUT_ROOT, "full", "photography");
 const MANIFEST_OUT = path.join(rootDir, "src", "data", "photography.generated.ts");
+const FILMSTRIP_OUT = path.join(rootDir, "src", "data", "photography-filmstrip.generated.ts");
 
 const IMAGE_EXTS = new Set([".jpg", ".jpeg", ".png", ".webp"]);
 
@@ -296,6 +297,60 @@ export function getRandomSixPhotos(): FilmPhotoCard[] {
   const prevManifest = fs.existsSync(MANIFEST_OUT) ? fs.readFileSync(MANIFEST_OUT, "utf8") : "";
   if (prevManifest !== generated) {
     fs.writeFileSync(MANIFEST_OUT, generated);
+  }
+
+  // 5. 生成首屏轻量胶卷随机轮播清单（每项目最多取前 3 张缩略图，避免首屏打包 209 张完整数据）
+  const filmstripProjects = projects.map((proj) => ({
+    id: proj.id,
+    title: proj.title,
+    group: proj.group,
+    thumbs: proj.photos.slice(0, 3).map((p, idx) => ({
+      thumbSrc: p.thumbSrc,
+      photoIndex: idx,
+    })),
+  }));
+
+  const filmstripCode = `// 此文件由 scripts/build-media.mjs 自动生成，请勿手工编辑
+export interface FilmPhotoCard {
+  projectId: string;
+  projectTitle: string;
+  group: "personal" | "tws";
+  thumbSrc: string;
+  photoIndex: number;
+}
+
+const FILMSTRIP_PROJECTS = ${JSON.stringify(filmstripProjects, null, 2)} as const;
+
+export const DEFAULT_SIX_PHOTOS: FilmPhotoCard[] = FILMSTRIP_PROJECTS.slice(0, 6).map((proj) => ({
+  projectId: proj.id,
+  projectTitle: proj.title,
+  group: proj.group,
+  thumbSrc: proj.thumbs[0]?.thumbSrc || "",
+  photoIndex: proj.thumbs[0]?.photoIndex ?? 0,
+}));
+
+export function getRandomSixPhotos(): FilmPhotoCard[] {
+  const shuffled = FILMSTRIP_PROJECTS.slice();
+  for (let i = shuffled.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+  }
+  return shuffled.slice(0, 6).map((proj) => {
+    const pick = proj.thumbs[Math.floor(Math.random() * proj.thumbs.length)];
+    return {
+      projectId: proj.id,
+      projectTitle: proj.title,
+      group: proj.group,
+      thumbSrc: pick?.thumbSrc || "",
+      photoIndex: pick?.photoIndex ?? 0,
+    };
+  });
+}
+`;
+
+  const prevFilmstrip = fs.existsSync(FILMSTRIP_OUT) ? fs.readFileSync(FILMSTRIP_OUT, "utf8") : "";
+  if (prevFilmstrip !== filmstripCode) {
+    fs.writeFileSync(FILMSTRIP_OUT, filmstripCode);
   }
 
   const ms = Date.now() - startTime;

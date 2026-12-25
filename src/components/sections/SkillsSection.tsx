@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useRef, useCallback, useSyncExternalStore } from "react";
+import React, { useState, useRef, useCallback, useEffect, useSyncExternalStore } from "react";
 import { motion } from "motion/react";
 import { cn } from "@/lib/utils";
 import { Marquee } from "@/components/ui/beui/marquee";
@@ -22,8 +22,21 @@ function useMounted() {
 }
 
 export function SkillsSection() {
+  const sectionRef = useRef<HTMLElement>(null);
   const [activeTab, setActiveTab] = useState<SkillCategory>("software");
+  const [isInView, setIsInView] = useState(false);
   const mounted = useMounted();
+
+  useEffect(() => {
+    const el = sectionRef.current;
+    if (!el) return;
+    const observer = new IntersectionObserver(
+      ([entry]) => setIsInView(entry.isIntersecting),
+      { rootMargin: "120px 0px", threshold: 0 }
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
 
   const tabRefs = useRef<Record<SkillCategory, HTMLButtonElement | null>>({
     software: null,
@@ -75,7 +88,7 @@ export function SkillsSection() {
   );
 
   return (
-    <section id="skills" className="w-full space-y-4 pt-2">
+    <section id="skills" ref={sectionRef} className="w-full space-y-4 pt-2">
       {/* 标题 */}
       <div>
         <h2 className="text-xl leading-tight font-bold tracking-tight text-balance text-neutral-900 dark:text-neutral-100">
@@ -146,11 +159,11 @@ export function SkillsSection() {
         >
           {useMarquee ? (
             <div className="flex flex-col gap-2.5 py-1">
-              <Marquee speed={28} direction="left" gap="0.625rem" fade pauseOnHover>
+              <Marquee speed={28} direction="left" gap="0.625rem" fade pauseOnHover paused={!isInView}>
                 {row1.map((skill) => renderCapsule(skill))}
               </Marquee>
               {row2.length > 0 && (
-                <Marquee speed={34} direction="left" gap="0.625rem" fade pauseOnHover>
+                <Marquee speed={34} direction="left" gap="0.625rem" fade pauseOnHover paused={!isInView}>
                   {row2.map((skill) => renderCapsule(skill))}
                 </Marquee>
               )}

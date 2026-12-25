@@ -1,5 +1,6 @@
 import React from "react";
 import { ThemeToggle } from "@/components/ThemeToggle";
+import { HomeIntroShell } from "@/components/hero/HomeIntroShell";
 import { HeroIntro } from "@/components/hero/HeroIntro";
 import { InteractiveDayNightWindow } from "@/components/hero/InteractiveDayNightWindow";
 import { ExperienceScaffoldSection } from "@/components/sections/ExperienceScaffoldSection";
@@ -9,7 +10,7 @@ import { CrumpledPaperFooter } from "@/components/footer/CrumpledPaperFooter";
 
 export default function Home() {
   return (
-    <div className="relative w-full min-h-screen">
+    <HomeIntroShell>
       {/* 右上角 beUI View Transition 日夜切换按钮 (Circle-Blur 动效) */}
       <ThemeToggle />
 
@@ -32,6 +33,6 @@ export default function Home() {
 
       {/* 滚动至底部技能板块时滚入的折痕纸团及 Contact Profile 纸张 */}
       <CrumpledPaperFooter />
-    </div>
+    </HomeIntroShell>
   );
 }
